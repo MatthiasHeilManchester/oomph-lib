@@ -310,6 +310,9 @@ void PoissonProblem<ELEMENT>::doc_solution(DocInfo& doc_info)
 //========================================================================
 int main(int argc, char **argv)
 {
+
+#ifdef OOMPH_HAS_OLD_TRILINOS
+ 
   // Note: there is a memory leak in trilinos itself as 
   // demonstrated by this bit of code!
   if (false)
@@ -321,6 +324,8 @@ int main(int argc, char **argv)
     std::cout << "hello" << std::endl;
     exit(0);
    }
+
+#endif
 
  // Set the orientation of the "step" to 45 degrees
  TanhSolnForPoisson::TanPhi=1.0;
@@ -359,7 +364,9 @@ int main(int argc, char **argv)
   // Create new solver (either GMRES-only or some abstract iterative
   // linear solver from Trilinos17 that can act as GMRES)
   // TrilinosAztecOOSolver* linear_solver_pt = new TrilinosAztecOOSolver;
-  
+
+  // hierher dummy; this makes it compile but it won't run!
+  IterativeLinearSolver* linear_solver_pt=0;
   
 #endif
 
@@ -395,8 +402,13 @@ int main(int argc, char **argv)
   //     break;
   //    case 1:
 
+
+#ifdef OOMPH_HAS_OLD_TRILINOS
   
   linear_solver_pt->solver_type() = TrilinosAztecOOSolver::GMRES;
+
+#endif
+  
   cout << "Using GMRES as solver" << endl;
   cout << "=====================" << endl;
   
