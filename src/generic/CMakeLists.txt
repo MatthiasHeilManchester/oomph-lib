@@ -334,11 +334,11 @@ elseif(OOMPH_HAS_NEW_TRILINOS)
   # uniformly C++20-clean. Keep that requirement local to the new source.
   target_link_libraries(${LIBNAME} PUBLIC "$<LINK_ONLY:Trilinos::all_libs>")
   target_include_directories(
-    ${LIBNAME} PRIVATE
-    $<TARGET_PROPERTY:Belos::all_libs,INTERFACE_INCLUDE_DIRECTORIES>
-    $<TARGET_PROPERTY:Tpetra::all_libs,INTERFACE_INCLUDE_DIRECTORIES>
-    $<TARGET_PROPERTY:Teuchos::all_libs,INTERFACE_INCLUDE_DIRECTORIES>
-    $<TARGET_PROPERTY:Kokkos::all_libs,INTERFACE_INCLUDE_DIRECTORIES>)
+    ${LIBNAME}
+    PRIVATE $<TARGET_PROPERTY:Belos::all_libs,INTERFACE_INCLUDE_DIRECTORIES>
+            $<TARGET_PROPERTY:Tpetra::all_libs,INTERFACE_INCLUDE_DIRECTORIES>
+            $<TARGET_PROPERTY:Teuchos::all_libs,INTERFACE_INCLUDE_DIRECTORIES>
+            $<TARGET_PROPERTY:Kokkos::all_libs,INTERFACE_INCLUDE_DIRECTORIES>)
   set_source_files_properties(
     trilinos_belos_solver.cc PROPERTIES COMPILE_FLAGS "-std=c++20"
                                         COMPILE_DEFINITIONS KOKKOS_DEPENDENCE)
