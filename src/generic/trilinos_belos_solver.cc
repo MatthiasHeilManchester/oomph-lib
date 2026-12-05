@@ -53,7 +53,8 @@ namespace oomph
     using Map = Tpetra::Map<LocalOrdinal, GlobalOrdinal, Node>;
     using MultiVector =
       Tpetra::MultiVector<Scalar, LocalOrdinal, GlobalOrdinal, Node>;
-    using Operator = Tpetra::Operator<Scalar, LocalOrdinal, GlobalOrdinal, Node>;
+    using Operator =
+      Tpetra::Operator<Scalar, LocalOrdinal, GlobalOrdinal, Node>;
     using TpetraMatrix =
       Tpetra::CrsMatrix<Scalar, LocalOrdinal, GlobalOrdinal, Node>;
     using LinearProblem = Belos::LinearProblem<Scalar, MultiVector, Operator>;
@@ -98,8 +99,7 @@ namespace oomph
         throw_solver_error(error_message.str());
       }
 
-      if (dist_pt->first_row() != 0 ||
-          dist_pt->nrow_local() != dist_pt->nrow())
+      if (dist_pt->first_row() != 0 || dist_pt->nrow_local() != dist_pt->nrow())
       {
         std::ostringstream error_message;
         error_message << "The " << object_name
@@ -140,9 +140,8 @@ namespace oomph
 
       if (matrix_pt->nrow() != rhs.nrow())
       {
-        throw_solver_error(
-          "The matrix and RHS dimensions do not agree in "
-          "TrilinosBelosSolver.");
+        throw_solver_error("The matrix and RHS dimensions do not agree in "
+                           "TrilinosBelosSolver.");
       }
 
       check_serial_distribution(matrix_pt->distribution_pt(), "matrix");
@@ -150,9 +149,8 @@ namespace oomph
 
       if (*matrix_pt->distribution_pt() != *rhs.distribution_pt())
       {
-        throw_solver_error(
-          "The matrix and RHS distributions must agree in "
-          "TrilinosBelosSolver.");
+        throw_solver_error("The matrix and RHS distributions must agree in "
+                           "TrilinosBelosSolver.");
       }
 
       if (!result.built())
@@ -347,8 +345,8 @@ namespace oomph
                              comm,
                              Tpetra::GloballyDistributed));
 
-      Teuchos::RCP<TpetraMatrix> tpetra_matrix = Teuchos::rcp(
-        new TpetraMatrix(map, static_cast<size_t>(matrix->nnz())));
+      Teuchos::RCP<TpetraMatrix> tpetra_matrix =
+        Teuchos::rcp(new TpetraMatrix(map, static_cast<size_t>(matrix->nnz())));
 
       const unsigned nrow = static_cast<unsigned>(matrix->nrow());
       const int* row_start = matrix->row_start();
@@ -403,15 +401,12 @@ namespace oomph
         Teuchos::rcp(new MultiVector(map, 1));
       tpetra_solution->putScalar(static_cast<Scalar>(0.0));
 
-      Teuchos::RCP<LinearProblem> problem =
-        Teuchos::rcp(new LinearProblem(tpetra_matrix,
-                                       tpetra_solution,
-                                       tpetra_rhs));
+      Teuchos::RCP<LinearProblem> problem = Teuchos::rcp(
+        new LinearProblem(tpetra_matrix, tpetra_solution, tpetra_rhs));
       if (!problem->setProblem())
       {
-        throw_solver_error(
-          "Belos::LinearProblem could not be initialized in "
-          "TrilinosBelosSolver.");
+        throw_solver_error("Belos::LinearProblem could not be initialized in "
+                           "TrilinosBelosSolver.");
       }
 
       Teuchos::RCP<Teuchos::ParameterList> parameters =
@@ -426,15 +421,14 @@ namespace oomph
       SolverManager solver(problem, parameters);
       const Belos::ReturnType return_type = solver.solve();
       const int number_of_iterations = solver.getNumIters();
-      Iterations = number_of_iterations < 0
-                     ? 0
-                     : static_cast<unsigned>(number_of_iterations);
+      Iterations = number_of_iterations < 0 ?
+                     0 :
+                     static_cast<unsigned>(number_of_iterations);
 
       if (solver.isLOADetected())
       {
-        throw_solver_error(
-          "Belos GMRES detected a loss of accuracy in "
-          "TrilinosBelosSolver.");
+        throw_solver_error("Belos GMRES detected a loss of accuracy in "
+                           "TrilinosBelosSolver.");
       }
 
       Teuchos::ArrayRCP<const Scalar> solution_values =
@@ -447,9 +441,8 @@ namespace oomph
       Teuchos::RCP<MultiVector> residual =
         Teuchos::rcp(new MultiVector(map, 1));
       tpetra_matrix->apply(*tpetra_solution, *residual);
-      residual->update(static_cast<Scalar>(-1.0),
-                       *tpetra_rhs,
-                       static_cast<Scalar>(1.0));
+      residual->update(
+        static_cast<Scalar>(-1.0), *tpetra_rhs, static_cast<Scalar>(1.0));
 
       Teuchos::Array<double> residual_norm(1);
       Teuchos::Array<double> rhs_norm(1);
@@ -464,8 +457,8 @@ namespace oomph
         Solution_time = TimingHelpers::timer() - start_time;
         if (Doc_time)
         {
-          oomph_info << "Number of iterations to convergence: "
-                     << Iterations << std::endl;
+          oomph_info << "Number of iterations to convergence: " << Iterations
+                     << std::endl;
           oomph_info << "Final relative residual norm       : "
                      << Achieved_residual << std::endl;
           oomph_info << "Time for complete Trilinos Belos solve [sec]: "
@@ -473,8 +466,8 @@ namespace oomph
         }
 
         std::ostringstream error_message;
-        error_message << "Belos GMRES did not converge within "
-                      << Max_iter << " iterations. The explicitly computed "
+        error_message << "Belos GMRES did not converge within " << Max_iter
+                      << " iterations. The explicitly computed "
                       << "relative residual is " << Achieved_residual << ".";
         throw_solver_error(error_message.str());
       }
@@ -495,8 +488,7 @@ namespace oomph
     {
       std::ostringstream error_message;
       error_message << "TrilinosBelosSolver failed while constructing or "
-                    << "solving the Tpetra/Belos problem: "
-                    << exception.what();
+                    << "solving the Tpetra/Belos problem: " << exception.what();
       throw_solver_error(error_message.str());
     }
 
@@ -508,8 +500,7 @@ namespace oomph
     }
   }
 
-  void TrilinosBelosSolver::resolve(const DoubleVector&,
-                                    DoubleVector&)
+  void TrilinosBelosSolver::resolve(const DoubleVector&, DoubleVector&)
   {
     throw_solver_error(
       "TrilinosBelosSolver::resolve() is not supported because this "
