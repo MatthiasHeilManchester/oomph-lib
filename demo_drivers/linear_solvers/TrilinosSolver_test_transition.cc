@@ -122,6 +122,9 @@ public:
  /// Report number of Newton iterations taken
  unsigned newton_count(){return Newton_count-1;}
 
+ /// Return the L2 solution error from the last call to doc_solution().
+ double solution_error() const {return Last_solution_error;}
+
 private:
 
  /// Pointer to source function
@@ -129,6 +132,9 @@ private:
 
  /// Number of Newton iterations
  unsigned Newton_count;
+
+ /// L2 solution error from the last call to doc_solution()
+ double Last_solution_error;
 
 }; // end of problem class
 
@@ -141,7 +147,7 @@ private:
 template<class ELEMENT>
 PoissonProblem<ELEMENT>::
 PoissonProblem(PoissonEquations<2>::PoissonSourceFctPt source_fct_pt)
- :  Source_fct_pt(source_fct_pt)
+ :  Source_fct_pt(source_fct_pt), Last_solution_error(0.0)
 {
  // The problem is linear
  //Problem_is_nonlinear = false;
@@ -294,6 +300,8 @@ void PoissonProblem<ELEMENT>::doc_solution(DocInfo& doc_info)
                           error,norm); 
  some_file.close();
 
+ Last_solution_error=sqrt(error);
+
  // Doc L2 error and norm of solution
  cout << "\nNorm of error   : " << sqrt(error) << endl;
  cout << "Norm of solution: " << sqrt(norm) << endl << endl;
@@ -361,12 +369,8 @@ int main(int argc, char **argv)
   
 #ifdef OOMPH_HAS_NEW_TRILINOS
 
-  // Create new solver (either GMRES-only or some abstract iterative
-  // linear solver from Trilinos17 that can act as GMRES)
-  // TrilinosAztecOOSolver* linear_solver_pt = new TrilinosAztecOOSolver;
-
-  // hierher dummy; this makes it compile but it won't run!
-  IterativeLinearSolver* linear_solver_pt=0;
+  // Create the serial, unpreconditioned Belos GMRES solver.
+  TrilinosBelosSolver* linear_solver_pt = new TrilinosBelosSolver;
   
 #endif
 
@@ -380,11 +384,10 @@ int main(int argc, char **argv)
   // Set linear solver
   problem.linear_solver_pt() = linear_solver_pt;
 
-  // hierher these two don't do anything for the current version of our
-  // trilinos wrappers but probably should be enabled
-  // if the new versions of trilinos provide the required machinery
+#ifdef OOMPH_HAS_OLD_TRILINOS
   linear_solver_pt->enable_doc_convergence_history();
   linear_solver_pt->open_convergence_history_file_stream("conv_history.dat");
+#endif
 
   
   linear_solver_pt->enable_doc_time();
@@ -406,6 +409,12 @@ int main(int argc, char **argv)
 #ifdef OOMPH_HAS_OLD_TRILINOS
   
   linear_solver_pt->solver_type() = TrilinosAztecOOSolver::GMRES;
+
+#endif
+
+#ifdef OOMPH_HAS_NEW_TRILINOS
+
+  linear_solver_pt->solver_type() = TrilinosBelosSolver::GMRES;
 
 #endif
   
@@ -431,6 +440,88 @@ int main(int argc, char **argv)
   oomph_info << "Number of Newton iterations: " << problem.newton_count() 
              << std::endl << std::endl;
   conv_file << problem.newton_count() << std::endl;
+
+#ifdef OOMPH_HAS_NEW_TRILINOS
+
+  // The mesh error is expected to be much larger than the linear solve
+  // error. This threshold is deliberately loose enough for discretisation
+  // error, but rejects the former no-op transition-driver implementation.
+  if (problem.solution_error() > 5.0e-2)
+   {
+    throw OomphLibError("The Trilinos Belos Poisson solution error is too "
+                        "large.",
+                        OOMPH_CURRENT_FUNCTION,
+                        OOMPH_EXCEPTION_LOCATION);
+   }
+
+  if (!linear_solver_pt->converged() ||
+      linear_solver_pt->iterations() == 0 ||
+      linear_solver_pt->iterations() > linear_solver_pt->max_iter())
+   {
+    throw OomphLibError("The Trilinos Belos solver did not report a valid "
+                        "converged iteration count.",
+                        OOMPH_CURRENT_FUNCTION,
+                        OOMPH_EXCEPTION_LOCATION);
+   }
+
+  // Exercise both max-iteration policies with a small nonsingular system
+  // that cannot converge in one GMRES iteration.
+  LinearAlgebraDistribution test_dist(problem.communicator_pt(), 2, false);
+  Vector<double> test_values(4);
+  Vector<int> test_columns(4);
+  Vector<int> test_row_start(3);
+  test_values[0] = 4.0;
+  test_values[1] = 1.0;
+  test_values[2] = 2.0;
+  test_values[3] = 3.0;
+  test_columns[0] = 0;
+  test_columns[1] = 1;
+  test_columns[2] = 0;
+  test_columns[3] = 1;
+  test_row_start[0] = 0;
+  test_row_start[1] = 2;
+  test_row_start[2] = 4;
+  CRDoubleMatrix test_matrix(
+    &test_dist, 2, test_values, test_columns, test_row_start);
+  DoubleVector test_rhs(&test_dist, 0.0);
+  test_rhs[0] = 1.0;
+  test_rhs[1] = 0.0;
+  DoubleVector test_result;
+  TrilinosBelosSolver max_iteration_solver;
+  max_iteration_solver.tolerance() = 1.0e-14;
+  max_iteration_solver.max_iter() = 1;
+  max_iteration_solver.disable_error_after_max_iter();
+  max_iteration_solver.solve(&test_matrix, test_rhs, test_result);
+
+  if (max_iteration_solver.converged() ||
+      max_iteration_solver.iterations() != 1)
+   {
+    throw OomphLibError("The non-throwing Trilinos Belos max-iteration "
+                        "path behaved unexpectedly.",
+                        OOMPH_CURRENT_FUNCTION,
+                        OOMPH_EXCEPTION_LOCATION);
+   }
+
+  max_iteration_solver.enable_error_after_max_iter();
+  bool max_iteration_error_was_thrown = false;
+  try
+   {
+    max_iteration_solver.solve(&test_matrix, test_rhs, test_result);
+   }
+  catch (OomphLibError&)
+   {
+    max_iteration_error_was_thrown = true;
+   }
+
+  if (!max_iteration_error_was_thrown)
+   {
+    throw OomphLibError("The Trilinos Belos max-iteration error policy did "
+                        "not throw as requested.",
+                        OOMPH_CURRENT_FUNCTION,
+                        OOMPH_EXCEPTION_LOCATION);
+   }
+
+#endif
   
   // } // end of loop over preconditioner
   

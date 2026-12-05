@@ -225,6 +225,11 @@ if(OOMPH_HAS_OLD_TRILINOS)
        trilinos_solver.cc trilinos_eigen_solver.cc)
 endif()
 
+if(OOMPH_HAS_NEW_TRILINOS)
+  list(APPEND HEADERS trilinos_belos_solver.h)
+  list(APPEND SOURCES trilinos_belos_solver.cc)
+endif()
+
 if(OOMPH_HAS_MUMPS)
   list(APPEND HEADERS mumps_solver.h)
   list(APPEND SOURCES mumps_fortran_solver.F mumps_solver.cc)
@@ -325,9 +330,18 @@ endif()
 if(OOMPH_HAS_OLD_TRILINOS)
   target_link_libraries(${LIBNAME} PUBLIC Trilinos::all_libs)
 elseif(OOMPH_HAS_NEW_TRILINOS)
-  # oomph-lib does not yet compile against the Trilinos 17 API, so only
-  # propagate its link dependencies and not its C++20 compile requirements.
+  # Trilinos 17 requires C++20, while the existing generic sources are not
+  # uniformly C++20-clean. Keep that requirement local to the new source.
   target_link_libraries(${LIBNAME} PUBLIC "$<LINK_ONLY:Trilinos::all_libs>")
+  target_include_directories(
+    ${LIBNAME} PRIVATE
+    $<TARGET_PROPERTY:Belos::all_libs,INTERFACE_INCLUDE_DIRECTORIES>
+    $<TARGET_PROPERTY:Tpetra::all_libs,INTERFACE_INCLUDE_DIRECTORIES>
+    $<TARGET_PROPERTY:Teuchos::all_libs,INTERFACE_INCLUDE_DIRECTORIES>
+    $<TARGET_PROPERTY:Kokkos::all_libs,INTERFACE_INCLUDE_DIRECTORIES>)
+  set_source_files_properties(
+    trilinos_belos_solver.cc PROPERTIES COMPILE_FLAGS "-std=c++20"
+                                        COMPILE_DEFINITIONS KOKKOS_DEPENDENCE)
 endif()
 
 if(OOMPH_HAS_MUMPS)

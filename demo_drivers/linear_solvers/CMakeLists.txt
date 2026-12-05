@@ -115,6 +115,11 @@ if(NOT OOMPH_HAS_MPI)
 
   if(OOMPH_HAS_OLD_TRILINOS)
     list(APPEND TEST_TARGET_DEPS TrilinosSolver_test)
+    list(APPEND TEST_TARGET_DEPS TrilinosSolver_test_transition_old_trilinos)
+  endif()
+
+  if(OOMPH_HAS_NEW_TRILINOS)
+    list(APPEND TEST_TARGET_DEPS TrilinosSolver_test_transition_new_trilinos)
   endif()
 endif()
 

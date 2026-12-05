@@ -854,6 +854,25 @@ else
   echo "[OK] (Dummy for non-existent Trilinos)" >>validation.log
 fi
 
+# Transition-driver validation
+#-----------------------------
+for transition_test in \
+  ../TrilinosSolver_test_transition_old_trilinos \
+  ../TrilinosSolver_test_transition_new_trilinos
+do
+  if [ -x "$transition_test" ]; then
+    echo "Running $transition_test"
+    mkdir RESLT
+    "$transition_test" >"$(basename "$transition_test").out"
+    if test $? -ne 0; then
+      echo "$transition_test failed" >>validation.log
+      exit 1
+    fi
+    mv RESLT "RESLT_$(basename "$transition_test")"
+    echo "done"
+  fi
+done
+
 # Hypre test
 #===========
 
