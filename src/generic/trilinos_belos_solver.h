@@ -32,16 +32,19 @@
 namespace oomph
 {
   //===========================================================================
+  // hierher tmp comment: serial, unpreconditioned and GMRES will soon disappear
   /// Serial, unpreconditioned GMRES solver using the Trilinos Tpetra and
   /// Belos packages.
   //===========================================================================
   class TrilinosBelosSolver : public IterativeLinearSolver
   {
   public:
+
+   
     /// The solver types currently supported by this class.
     enum Belos_solver_types
     {
-      GMRES
+     GMRES // hierher add bicgstab, cg and whatever else we can have
     };
 
     /// Constructor
@@ -66,8 +69,10 @@ namespace oomph
 
     /// Resolve is deliberately unsupported because this implementation does
     /// not retain a matrix between solves.
+    // hierher currently broken: fix or leave. There's no LU decomposition
+    // etc to recycle here anyway, so I'm not sure what we'd gain.
     void resolve(const DoubleVector& rhs, DoubleVector& result) override;
-
+   
     /// Number of iterations taken by the most recent solve attempt.
     unsigned iterations() const override
     {
@@ -86,17 +91,25 @@ namespace oomph
       return Converged;
     }
 
-    /// Access function to the selected Belos solver type.
+    /// Access function to the selected Belos solver type (classified by enum).
     unsigned& solver_type()
     {
       return Solver_type;
     }
 
   private:
+   
     /// Ensure that the Tpetra/Kokkos runtime is initialized.
-    void ensure_tpetra_initialized();
+    /// If not, oomph-lib can will do it and be in charge of
+    /// initalisation and destruction
+    // hierher possibly move into a helper namespace; make the solver (and
+   // any other tpetra sharing/using classes member of a base class,
+   // TpetraSharingObject, say, that has the Shares_oomph_tpetra_use boolean.
+   // would pass a pointer to that object to the helper function which
+   // keeps track of active "sharers"
+    void setup_tpetra();
 
-    /// Stores the selected solver type.
+    /// Stores the selected solver type (according to enum)
     unsigned Solver_type;
 
     /// Stores the number of iterations used by the last solve attempt.
@@ -108,9 +121,10 @@ namespace oomph
     /// Indicates whether the last solve converged.
     bool Converged;
 
-    /// Indicates that this solver participates in oomph-lib-owned runtime
-    /// lifetime management.
-    bool Owns_tpetra_runtime;
+    /// Boolean to indicates that this solver participates in
+    /// Tpetra usage managed by oomph-lib
+    bool Shares_oomph_tpetra_use;
+   
   };
 } // namespace oomph
 
