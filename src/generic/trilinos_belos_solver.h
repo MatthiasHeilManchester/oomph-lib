@@ -39,12 +39,10 @@ namespace oomph
   class TrilinosBelosSolver : public IterativeLinearSolver
   {
   public:
-
-   
     /// The solver types currently supported by this class.
     enum Belos_solver_types
     {
-     GMRES // hierher add bicgstab, cg and whatever else we can have
+      GMRES // hierher add bicgstab, cg and whatever else we can have
     };
 
     /// Constructor
@@ -72,7 +70,7 @@ namespace oomph
     // hierher currently broken: fix or leave. There's no LU decomposition
     // etc to recycle here anyway, so I'm not sure what we'd gain.
     void resolve(const DoubleVector& rhs, DoubleVector& result) override;
-   
+
     /// Number of iterations taken by the most recent solve attempt.
     unsigned iterations() const override
     {
@@ -98,15 +96,14 @@ namespace oomph
     }
 
   private:
-   
     /// Ensure that the Tpetra/Kokkos runtime is initialized.
     /// If not, oomph-lib can will do it and be in charge of
     /// initalisation and destruction
     // hierher possibly move into a helper namespace; make the solver (and
-   // any other tpetra sharing/using classes member of a base class,
-   // TpetraSharingObject, say, that has the Shares_oomph_tpetra_use boolean.
-   // would pass a pointer to that object to the helper function which
-   // keeps track of active "sharers"
+    // any other tpetra sharing/using classes member of a base class,
+    // TpetraSharingObject, say, that has the Shares_oomph_tpetra_use boolean.
+    // would pass a pointer to that object to the helper function which
+    // keeps track of active "sharers"
     void setup_tpetra();
 
     /// Stores the selected solver type (according to enum)
@@ -124,7 +121,6 @@ namespace oomph
     /// Boolean to indicates that this solver participates in
     /// Tpetra usage managed by oomph-lib
     bool Shares_oomph_tpetra_use;
-   
   };
 } // namespace oomph
 
