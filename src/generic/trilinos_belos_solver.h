@@ -39,7 +39,6 @@ namespace oomph
   class TrilinosBelosSolver : public IterativeLinearSolver
   {
   public:
-   
     /// The solver types currently supported by this class.
     enum Belos_solver_types
     {
@@ -96,7 +95,6 @@ namespace oomph
     }
 
   private:
-   
     /// Stores the selected solver type (according to enum)
     unsigned Solver_type;
 

@@ -46,74 +46,69 @@ namespace oomph
 {
 
 
+  /////////////////////////////////////////////////////////////////////////////
+  /////////////////////////////////////////////////////////////////////////////
+  /////////////////////////////////////////////////////////////////////////////
 
 
- /////////////////////////////////////////////////////////////////////////////
- /////////////////////////////////////////////////////////////////////////////
- /////////////////////////////////////////////////////////////////////////////
+  // hierher ultimately move this into a separate file that can be
+  // accessed by other files that use trilinos17/tpetra
 
-
- 
- // hierher ultimately move this into a separate file that can be
- // accessed by other files that use trilinos17/tpetra
- 
- /// Namespace for Tpetra initialisation and shutdown
- //  ----------------
- namespace TpetraHelper
- {
-  
-
-  /// Wrapper for Tpetra::finalize() so we can see it in action
-  void wrapper_to_finalize()
+  /// Namespace for Tpetra initialisation and shutdown
+  //  ----------------
+  namespace TpetraHelper
   {
-   oomph_info << "Calling Tpetra::finalize() from "
-              << "TpetraHelper::wrapper_to_finalize()" << std::endl;
-   Tpetra::finalize();
-  }
 
-  
-  /// If Tpetra hasn't been inialised yet, do it here and
-  /// make oomph-lib in charge of finalising it at exit
-  void setup_tpetra()
-  {
-   // If Tpetra hasn't been initialised yet do it here
-   if (!Tpetra::isInitialized())
+
+    /// Wrapper for Tpetra::finalize() so we can see it in action
+    void wrapper_to_finalize()
     {
-     // hierher serial? This will need to be changed when we
-     // go parallel
-     Teuchos::RCP<const Teuchos::Comm<int>> serial_comm =
-      Teuchos::rcp(new Teuchos::SerialComm<int>());
-     int argc = 0;
-     char** argv = 0;
-      Tpetra::initialize(&argc, &argv, serial_comm);
-
-      // Tpetra can't be initialised/finalized repeatedly
-      // so only shut it down at the end!
-      // hierher revisit when we have a proper MPI installation,
-      // but it should be ok:
-      // src/trilinos17/packages/tpetra/core/src/Tpetra_Core.hpp
-      // shows that Tpetra sensibly handles the initialisation/
-      // finalisation of (in order) Tpetra, Kokkos and MPI.
-      std::atexit(wrapper_to_finalize);
-
-      oomph_info
-       << "oomph-lib initialised Tpetra; will be finalised when program exits"
-       << std::endl;
+      oomph_info << "Calling Tpetra::finalize() from "
+                 << "TpetraHelper::wrapper_to_finalize()" << std::endl;
+      Tpetra::finalize();
     }
-  }
-
- }
 
 
+    /// If Tpetra hasn't been inialised yet, do it here and
+    /// make oomph-lib in charge of finalising it at exit
+    void setup_tpetra()
+    {
+      // If Tpetra hasn't been initialised yet do it here
+      if (!Tpetra::isInitialized())
+      {
+        // hierher serial? This will need to be changed when we
+        // go parallel
+        Teuchos::RCP<const Teuchos::Comm<int>> serial_comm =
+          Teuchos::rcp(new Teuchos::SerialComm<int>());
+        int argc = 0;
+        char** argv = 0;
+        Tpetra::initialize(&argc, &argv, serial_comm);
 
- /////////////////////////////////////////////////////////////////////////////
- /////////////////////////////////////////////////////////////////////////////
- /////////////////////////////////////////////////////////////////////////////
+        // Tpetra can't be initialised/finalized repeatedly
+        // so only shut it down at the end!
+        // hierher revisit when we have a proper MPI installation,
+        // but it should be ok:
+        // src/trilinos17/packages/tpetra/core/src/Tpetra_Core.hpp
+        // shows that Tpetra sensibly handles the initialisation/
+        // finalisation of (in order) Tpetra, Kokkos and MPI.
+        std::atexit(wrapper_to_finalize);
 
- 
- 
- /// Helper namespace for Belos and underlying Tpetra objects
- //------------------------------------------------------------
+        oomph_info << "oomph-lib initialised Tpetra; will be finalised when "
+                      "program exits"
+                   << std::endl;
+      }
+    }
+
+  } // namespace TpetraHelper
+
+
+  /////////////////////////////////////////////////////////////////////////////
+  /////////////////////////////////////////////////////////////////////////////
+  /////////////////////////////////////////////////////////////////////////////
+
+
+  /// Helper namespace for Belos and underlying Tpetra objects
+  //------------------------------------------------------------
   namespace BelosHelper
   {
     using BelosScalar = Tpetra::Details::DefaultTypes::scalar_type;
@@ -137,13 +132,12 @@ namespace oomph
       PseudoBlockGmresSolMgr<BelosScalar, BelosMultiVector, BelosOperator>;
 
 
-
-   // hierher get gh copilot to do insert this directly
+    // hierher get gh copilot to do insert this directly
     void throw_solver_error(const std::string& message)
-     {
+    {
       throw OomphLibError(
-       message, OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
-     }
+        message, OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
+    }
 
 
     /// Check oomph-lib distribution
@@ -265,11 +259,11 @@ namespace oomph
   } // namespace BelosHelper
 
 
- /////////////////////////////////////////////////////////////////////////////
- /////////////////////////////////////////////////////////////////////////////
- /////////////////////////////////////////////////////////////////////////////
+  /////////////////////////////////////////////////////////////////////////////
+  /////////////////////////////////////////////////////////////////////////////
+  /////////////////////////////////////////////////////////////////////////////
 
- 
+
   /// Constructor: Use GMRES by default
   TrilinosBelosSolver::TrilinosBelosSolver()
     : Solver_type(GMRES),
@@ -281,9 +275,7 @@ namespace oomph
 
 
   /// Destructor
-  TrilinosBelosSolver::~TrilinosBelosSolver()
-  {
-  }
+  TrilinosBelosSolver::~TrilinosBelosSolver() {}
 
 
   /// Problem based solve: setup linear system for the problem's Newton
@@ -305,7 +297,7 @@ namespace oomph
     DoubleVector rhs;
     problem_pt->get_jacobian(rhs, matrix);
     Jacobian_setup_time = TimingHelpers::timer() - start_time;
-    
+
     /// Build result if required
     if (!result.built())
     {
@@ -354,26 +346,25 @@ namespace oomph
     // Build result vector from rhs, but first check that the latter is
     // legal itself
     if (!result.built())
-     {
+    {
 #ifdef PARANOID
-      if (!rhs.built() ||
-          rhs.distribution_pt() == nullptr ||
+      if (!rhs.built() || rhs.distribution_pt() == nullptr ||
           !rhs.distribution_pt()->built())
-       {
-        throw OomphLibError(
-         "Cannot construct the result vector from an invalid RHS distribution.",
-         OOMPH_CURRENT_FUNCTION,
-         OOMPH_EXCEPTION_LOCATION);
-       }
-#endif      
+      {
+        throw OomphLibError("Cannot construct the result vector from an "
+                            "invalid RHS distribution.",
+                            OOMPH_CURRENT_FUNCTION,
+                            OOMPH_EXCEPTION_LOCATION);
+      }
+#endif
       result.build(rhs.distribution_pt(), 0.0);
-     }
+    }
 
-    
+
     // hierher possibly paranoidify
-// #ifdef PARANOID
+    // #ifdef PARANOID
     BelosHelper::check_matrix_and_vectors(cr_matrix_pt, rhs, result);
-// #endif
+    // #endif
 
     // hierher tmp: long term: check that type is in enumeration
     if (Solver_type != GMRES)
@@ -400,8 +391,10 @@ namespace oomph
     if (Use_iterative_solver_as_preconditioner)
     {
       BelosHelper::throw_solver_error(
-        "TrilinosBelosSolver shouldn't be used as an oomph-lib preconditioner.\n"
-        "May consider it if we have a use case (though it's mathematically questionable");
+        "TrilinosBelosSolver shouldn't be used as an oomph-lib "
+        "preconditioner.\n"
+        "May consider it if we have a use case (though it's mathematically "
+        "questionable");
     }
 
 
@@ -433,8 +426,8 @@ namespace oomph
     // Do the solve (or try to, at least)
     try
     {
-     // Make sure tpetra is set up (and do so if not)
-     TpetraHelper::setup_tpetra();
+      // Make sure tpetra is set up (and do so if not)
+      TpetraHelper::setup_tpetra();
 
       // Get communicator
       // hierher careful: this looks intrinsically serial.
@@ -556,21 +549,20 @@ namespace oomph
 
       // Interesting: Belos has loss of accuracy indicator!
       if (solver.isLOADetected())
-       {
-        OomphLibWarning(
-         "Belos GMRES detected a loss of accuracy in "
-         "TrilinosBelosSolver.",
-         OOMPH_CURRENT_FUNCTION,
-         OOMPH_EXCEPTION_LOCATION);
-       }
-    
+      {
+        OomphLibWarning("Belos GMRES detected a loss of accuracy in "
+                        "TrilinosBelosSolver.",
+                        OOMPH_CURRENT_FUNCTION,
+                        OOMPH_EXCEPTION_LOCATION);
+      }
+
       // Work out the residual
       Teuchos::RCP<BelosHelper::BelosMultiVector> residual_pt =
         Teuchos::rcp(new BelosHelper::BelosMultiVector(map, 1));
       tpetra_matrix_pt->apply(*tpetra_solution_pt, *residual_pt);
       residual_pt->update(static_cast<BelosHelper::BelosScalar>(-1.0),
-                       *tpetra_rhs_pt,
-                       static_cast<BelosHelper::BelosScalar>(1.0));
+                          *tpetra_rhs_pt,
+                          static_cast<BelosHelper::BelosScalar>(1.0));
       Teuchos::Array<double> residual_norm(1);
       Teuchos::Array<double> rhs_norm(1);
       residual_pt->norm2(residual_norm());
@@ -578,12 +570,12 @@ namespace oomph
       Achieved_residual =
         rhs_norm[0] == 0.0 ? residual_norm[0] : residual_norm[0] / rhs_norm[0];
 
-      std::string achieved_residual_qualifier=" relative ";
+      std::string achieved_residual_qualifier = " relative ";
       if (rhs_norm[0] == 0.0)
-       {
-        achieved_residual_qualifier=" absolute ";
-       }
-     
+      {
+        achieved_residual_qualifier = " absolute ";
+      }
+
       // Have we converged?
       Converged = (return_type == Belos::Converged);
       if (!Converged && Throw_error_after_max_iter)
@@ -593,73 +585,68 @@ namespace oomph
           oomph_info << "Number of iterations to (non-)convergence: "
                      << Iterations << std::endl;
           oomph_info << "Final" << achieved_residual_qualifier
-                     << " residual norm       : "
-                     << Achieved_residual << std::endl;
+                     << " residual norm       : " << Achieved_residual
+                     << std::endl;
         }
 
         std::ostringstream error_message;
         error_message << "Belos GMRES did not converge within " << Max_iter
                       << " iterations. The explicitly computed"
-                      << achieved_residual_qualifier
-                      << "residual is " << Achieved_residual << ".";
+                      << achieved_residual_qualifier << "residual is "
+                      << Achieved_residual << ".";
         BelosHelper::throw_solver_error(error_message.str());
       }
       else
-       {
-        std::string convergence_qualifier="";
-        if (!Converged) convergence_qualifier="(non-)";
+      {
+        std::string convergence_qualifier = "";
+        if (!Converged) convergence_qualifier = "(non-)";
         if (Doc_time)
-         {
+        {
           oomph_info << "Number of iterations to " << convergence_qualifier
-                     << "convergence: " << Iterations
+                     << "convergence: " << Iterations << std::endl;
+          oomph_info << "Final" << achieved_residual_qualifier
+                     << "residual norm       : " << Achieved_residual
                      << std::endl;
-          oomph_info << "Final"<< achieved_residual_qualifier
-                     << "residual norm       : "
-                     << Achieved_residual << std::endl;
-         }
-       }
+        }
+      }
     }
     // Catch any oomph-lib errors
     catch (const OomphLibError&)
-     {
+    {
       // Record time before bailing
       Solution_time = TimingHelpers::timer() - start_time;
       if (Doc_time)
-       {
+      {
         oomph_info
-         << "Time for complete Trilinos Belos solve (up to throw) [sec]: "
-         << Solution_time << std::endl;
-       }
-      
+          << "Time for complete Trilinos Belos solve (up to throw) [sec]: "
+          << Solution_time << std::endl;
+      }
+
       // Preserve the original oomph-lib diagnostic information.
       throw;
-     }
+    }
     // Now if the error wasn't an OomphLibError that the previous catch
     // would have re-thrown, turn the non-OomphLibError exception
     // into an  OomphLibError and throw that
     catch (const std::exception& exception)
-     {
+    {
       // Record time before bailing
       Solution_time = TimingHelpers::timer() - start_time;
       if (Doc_time)
-       {
+      {
         oomph_info
-         << "Time for complete Trilinos Belos solve (up to throw) [sec]: "
-         << Solution_time << std::endl;
-       }
-      
+          << "Time for complete Trilinos Belos solve (up to throw) [sec]: "
+          << Solution_time << std::endl;
+      }
+
       // Translate external-library exceptions into oomph-lib errors.
       std::ostringstream error_message;
-      error_message
-       << "TrilinosBelosSolver failed while constructing or "
-       << "solving the Tpetra/Belos problem: "
-       << exception.what();
-      
+      error_message << "TrilinosBelosSolver failed while constructing or "
+                    << "solving the Tpetra/Belos problem: " << exception.what();
+
       throw OomphLibError(
-       error_message.str(),
-       OOMPH_CURRENT_FUNCTION,
-       OOMPH_EXCEPTION_LOCATION);
-     }
+        error_message.str(), OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
+    }
 
     // End timing
     Solution_time = TimingHelpers::timer() - start_time;
@@ -668,14 +655,12 @@ namespace oomph
       oomph_info << "Time for complete Trilinos Belos solve [sec]: "
                  << Solution_time << std::endl;
     }
-
-    
   }
 
 
   // Resolve function (currently deliberately broken. If needed we could
   // (would have to!) retain the Tpetra matrix between solves.
-  // Implement if there's a use case. 
+  // Implement if there's a use case.
   void TrilinosBelosSolver::resolve(const DoubleVector&, DoubleVector&)
   {
     BelosHelper::throw_solver_error(
