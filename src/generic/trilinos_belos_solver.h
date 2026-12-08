@@ -39,6 +39,7 @@ namespace oomph
   class TrilinosBelosSolver : public IterativeLinearSolver
   {
   public:
+   
     /// The solver types currently supported by this class.
     enum Belos_solver_types
     {
@@ -66,9 +67,8 @@ namespace oomph
                DoubleVector& result) override;
 
     /// Resolve is deliberately unsupported because this implementation does
-    /// not retain a matrix between solves.
-    // hierher currently broken: fix or leave. There's no LU decomposition
-    // etc to recycle here anyway, so I'm not sure what we'd gain.
+    /// not retain a matrix between solves. Could be implemented if/once
+    /// there's a use case.
     void resolve(const DoubleVector& rhs, DoubleVector& result) override;
 
     /// Number of iterations taken by the most recent solve attempt.
@@ -96,16 +96,7 @@ namespace oomph
     }
 
   private:
-    /// Ensure that the Tpetra/Kokkos runtime is initialized.
-    /// If not, oomph-lib can will do it and be in charge of
-    /// initalisation and destruction
-    // hierher possibly move into a helper namespace; make the solver (and
-    // any other tpetra sharing/using classes member of a base class,
-    // TpetraSharingObject, say, that has the Shares_oomph_tpetra_use boolean.
-    // would pass a pointer to that object to the helper function which
-    // keeps track of active "sharers"
-    void setup_tpetra();
-
+   
     /// Stores the selected solver type (according to enum)
     unsigned Solver_type;
 
@@ -117,10 +108,6 @@ namespace oomph
 
     /// Indicates whether the last solve converged.
     bool Converged;
-
-    /// Boolean to indicates that this solver participates in
-    /// Tpetra usage managed by oomph-lib
-    bool Shares_oomph_tpetra_use;
   };
 } // namespace oomph
 

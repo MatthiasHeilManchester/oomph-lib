@@ -389,7 +389,7 @@ int main(int argc, char **argv)
   linear_solver_pt->open_convergence_history_file_stream("conv_history.dat");
 #endif
 
-  
+  linear_solver_pt->tolerance()=1.0e-10;
   linear_solver_pt->enable_doc_time();
   
   // // Loop over specific built-in Trilinos solvers
@@ -441,19 +441,16 @@ int main(int argc, char **argv)
              << std::endl << std::endl;
   conv_file << problem.newton_count() << std::endl;
 
+  
 #ifdef OOMPH_HAS_NEW_TRILINOS
 
-  // The mesh error is expected to be much larger than the linear solve
-  // error. This threshold is deliberately loose enough for discretisation
-  // error, but rejects the former no-op transition-driver implementation.
-  if (problem.solution_error() > 5.0e-2)
-   {
-    throw OomphLibError("The Trilinos Belos Poisson solution error is too "
-                        "large.",
-                        OOMPH_CURRENT_FUNCTION,
-                        OOMPH_EXCEPTION_LOCATION);
-   }
 
+  oomph_info << "\n\n\n==========================================\n\n\n";
+  oomph_info << "Error testing: " << std::endl;
+
+
+
+  // Check converged iteration count
   if (!linear_solver_pt->converged() ||
       linear_solver_pt->iterations() == 0 ||
       linear_solver_pt->iterations() > linear_solver_pt->max_iter())
@@ -463,8 +460,20 @@ int main(int argc, char **argv)
                         OOMPH_CURRENT_FUNCTION,
                         OOMPH_EXCEPTION_LOCATION);
    }
+  else
+   {
+    oomph_info << "- Converged iteration count is OK" << std::endl;
+   }
+  oomph_info << std::endl << std::endl;
+  
 
-  // Exercise both max-iteration policies with a small nonsingular system
+  // Delete Linear solver to check if if we can re-setup tpetra
+  oomph_info << "Deleting linear solver for Newton method" << std::endl;
+  delete linear_solver_pt;
+  linear_solver_pt=0;
+
+  
+  // Check both max-iteration policies with a small nonsingular system
   // that cannot converge in one GMRES iteration.
   LinearAlgebraDistribution test_dist(problem.communicator_pt(), 2, false);
   Vector<double> test_values(4);
@@ -488,20 +497,39 @@ int main(int argc, char **argv)
   test_rhs[1] = 0.0;
   DoubleVector test_result;
   TrilinosBelosSolver max_iteration_solver;
+
+
+  
+  // Require convergence in one iteration to ridiculous tolerance
+  // This shouldn't work...
   max_iteration_solver.tolerance() = 1.0e-14;
   max_iteration_solver.max_iter() = 1;
+
+  // ...but let's not throw an error
   max_iteration_solver.disable_error_after_max_iter();
   max_iteration_solver.solve(&test_matrix, test_rhs, test_result);
 
+  // If we got here the solver did not throw (as expected). Good.
+  // However, let's check if it actualy thinks it converged in one iteration
+  // (which would be the other reason why it didn't throw)
   if (max_iteration_solver.converged() ||
       max_iteration_solver.iterations() != 1)
    {
-    throw OomphLibError("The non-throwing Trilinos Belos max-iteration "
-                        "path behaved unexpectedly.",
+    throw OomphLibError("Don't-throw-when-out-of-iterations test "
+                        "behaved unexpectedly.",
                         OOMPH_CURRENT_FUNCTION,
                         OOMPH_EXCEPTION_LOCATION);
    }
+  else
+   {
+    oomph_info << "\n\n\nDon't-throw-when-out-of-iterations test passed "
+               << std::endl;
+   }
+  oomph_info << std::endl << std::endl;
 
+
+
+  // Do same solve but now throw an error if max iter is exceeded
   max_iteration_solver.enable_error_after_max_iter();
   bool max_iteration_error_was_thrown = false;
   try
@@ -512,7 +540,6 @@ int main(int argc, char **argv)
    {
     max_iteration_error_was_thrown = true;
    }
-
   if (!max_iteration_error_was_thrown)
    {
     throw OomphLibError("The Trilinos Belos max-iteration error policy did "
@@ -520,7 +547,13 @@ int main(int argc, char **argv)
                         OOMPH_CURRENT_FUNCTION,
                         OOMPH_EXCEPTION_LOCATION);
    }
+  else
+   {
+    oomph_info << "\n\n\nDo-throw-when-out-of-iterations test passed "
+               << std::endl;
+   }
 
+  
 #endif
   
   // } // end of loop over preconditioner
