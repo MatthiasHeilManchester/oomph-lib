@@ -72,7 +72,7 @@ namespace oomph
     typedef void (RefineableQElement<3>::*VoidMemFctPt)();
 
     /// Constructor: Pass refinement level (default 0 = root)
-    RefineableQElement<3>() : RefineableElement()
+    RefineableQElement() : RefineableElement()
     {
 #ifdef LEAK_CHECK
       LeakCheckNames::RefineableQElement<3> _build += 1;
@@ -80,7 +80,7 @@ namespace oomph
     }
 
     /// Broken copy constructor
-    RefineableQElement<3>(const RefineableQElement<3>& dummy) = delete;
+    RefineableQElement(const RefineableQElement<3>& dummy) = delete;
 
     /// Broken assignment operator
     // Commented out broken assignment operator because this can lead to a
@@ -91,7 +91,7 @@ namespace oomph
     /*void operator=(const RefineableQElement<3>&) = delete;*/
 
     /// Destructor
-    virtual ~RefineableQElement<3>()
+    virtual ~RefineableQElement()
     {
 #ifdef LEAK_CHECK
       LeakCheckNames::RefineableQElement<3> _build -= 1;

@@ -107,7 +107,7 @@ public:
 
  /// Constructor: Build mesh and copy Eulerian coords to Lagrangian
  /// ones so that the initial configuration is the stress-free one.
- ElasticRefineableQuarterCircleSectorMesh<ELEMENT>(GeomObject* wall_pt,
+ ElasticRefineableQuarterCircleSectorMesh(GeomObject* wall_pt,
                                          const double& xi_lo,
                                          const double& fract_mid,
                                          const double& xi_hi,

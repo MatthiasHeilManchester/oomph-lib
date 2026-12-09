@@ -719,7 +719,7 @@ namespace oomph
 
   public:
     /// Constructor, initialises values and constructs mesh of elements
-    PeriodicOrbitAssemblyHandler<NNODE_1D>(
+    PeriodicOrbitAssemblyHandler(
       Problem* const& problem_pt,
       const unsigned& n_element_in_period,
       const DenseMatrix<double>& initial_guess,

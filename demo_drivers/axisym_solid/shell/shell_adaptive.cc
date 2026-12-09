@@ -114,7 +114,7 @@ class ElasticRefineableTwoDAnnularMesh
 public:
   /// Constructor: Build mesh and copy Eulerian coords to Lagrangian
   /// ones so that the initial configuration is the stress-free one.
-  ElasticRefineableTwoDAnnularMesh<ELEMENT>(
+  ElasticRefineableTwoDAnnularMesh(
     const unsigned& ntheta,
     const unsigned& nr,
     const double& a,
@@ -169,7 +169,7 @@ public:
   }
 
   /// Destructor: Kill "undeformed" Domain
-  virtual ~ElasticRefineableTwoDAnnularMesh<ELEMENT>()
+  virtual ~ElasticRefineableTwoDAnnularMesh()
   {
     delete Undeformed_domain_pt;
   }

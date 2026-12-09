@@ -90,7 +90,7 @@ namespace oomph
 
   public:
     /// Empty constructor
-    FluidInterfaceAdditionalValues<ELEMENT>() {}
+    FluidInterfaceAdditionalValues() {}
 
     /// Specific interface that states how many additional values are
     /// required for the n-th node. Default is zero, but issue error_message.
@@ -120,7 +120,7 @@ namespace oomph
   {
   public:
     /// Empty constructor
-    FluidInterfaceAdditionalValues<FluidInterfaceElement>() {}
+    FluidInterfaceAdditionalValues() {}
 
     /// Specific interface that states how many additional values are
     /// required for the n-th node. No additional values
@@ -574,9 +574,7 @@ namespace oomph
     : public SpinePointFluidInterfaceBoundingElement<ELEMENT>
   {
   public:
-    BoundingElementType<SpineUpdateFluidInterfaceElement<FluidInterfaceElement,
-                                                         LineDerivatives,
-                                                         ELEMENT>>()
+    BoundingElementType()
       : SpinePointFluidInterfaceBoundingElement<ELEMENT>()
     {
     }
@@ -610,10 +608,7 @@ namespace oomph
     : public SpinePointFluidInterfaceBoundingElement<ELEMENT>
   {
   public:
-    BoundingElementType<
-      SpineUpdateFluidInterfaceElement<FluidInterfaceElement,
-                                       AxisymmetricDerivatives,
-                                       ELEMENT>>()
+    BoundingElementType()
       : SpinePointFluidInterfaceBoundingElement<ELEMENT>()
     {
     }
@@ -645,9 +640,7 @@ namespace oomph
     : public SpineLineFluidInterfaceBoundingElement<ELEMENT>
   {
   public:
-    BoundingElementType<SpineUpdateFluidInterfaceElement<FluidInterfaceElement,
-                                                         SurfaceDerivatives,
-                                                         ELEMENT>>()
+    BoundingElementType()
       : SpineLineFluidInterfaceBoundingElement<ELEMENT>()
     {
     }
@@ -1238,10 +1231,7 @@ namespace oomph
     : public ElasticPointFluidInterfaceBoundingElement<ELEMENT>
   {
   public:
-    BoundingElementType<
-      ElasticUpdateFluidInterfaceElement<FluidInterfaceElement,
-                                         LineDerivatives,
-                                         ELEMENT>>()
+    BoundingElementType()
       : ElasticPointFluidInterfaceBoundingElement<ELEMENT>()
     {
     }
@@ -1276,10 +1266,7 @@ namespace oomph
     : public ElasticPointFluidInterfaceBoundingElement<ELEMENT>
   {
   public:
-    BoundingElementType<
-      ElasticUpdateFluidInterfaceElement<FluidInterfaceElement,
-                                         AxisymmetricDerivatives,
-                                         ELEMENT>>()
+    BoundingElementType()
       : ElasticPointFluidInterfaceBoundingElement<ELEMENT>()
     {
     }
@@ -1314,10 +1301,7 @@ namespace oomph
     : public ElasticLineFluidInterfaceBoundingElement<ELEMENT>
   {
   public:
-    BoundingElementType<
-      ElasticUpdateFluidInterfaceElement<FluidInterfaceElement,
-                                         SurfaceDerivatives,
-                                         ELEMENT>>()
+    BoundingElementType()
       : ElasticLineFluidInterfaceBoundingElement<ELEMENT>()
     {
     }

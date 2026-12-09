@@ -56,7 +56,7 @@ public:
 
  /// Constructor: Build mesh and copy Eulerian coords to Lagrangian
  /// ones so that the initial configuration is the stress-free one.
- ElasticCollapsibleChannelMesh<ELEMENT>(const unsigned& nup, 
+ ElasticCollapsibleChannelMesh(const unsigned& nup,
                                         const unsigned& ncollapsible,
                                         const unsigned& ndown, 
                                         const unsigned& ny,

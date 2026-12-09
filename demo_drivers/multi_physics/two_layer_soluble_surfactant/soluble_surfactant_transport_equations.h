@@ -552,8 +552,7 @@ template<>
  SolubleSurfactantTransportInterfaceElement>
  {
    public:
-  FluidInterfaceAdditionalValues<
-   SolubleSurfactantTransportInterfaceElement>() {}
+  FluidInterfaceAdditionalValues() {}
 
   inline unsigned nadditional_values(const unsigned &n) {return 1;}
 
@@ -610,8 +609,7 @@ template<class ELEMENT>
  {
    public:
   
-  BoundingElementType<SpineUpdateFluidInterfaceElement<
-   SolubleSurfactantTransportInterfaceElement,LineDerivatives,ELEMENT> >() :
+  BoundingElementType() :
   SpinePointFluidInterfaceBoundingElement<ELEMENT>() { }
  };
 
@@ -641,8 +639,7 @@ template<class ELEMENT>
  {
    public:
   
-  BoundingElementType<ElasticUpdateFluidInterfaceElement<
-   SolubleSurfactantTransportInterfaceElement,LineDerivatives,ELEMENT> >() :
+  BoundingElementType() :
   ElasticPointFluidInterfaceBoundingElement<ELEMENT>() { }
  };
 

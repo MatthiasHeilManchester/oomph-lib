@@ -101,7 +101,8 @@ namespace oomph
     /// Stores the number of iterations used by the last solve attempt.
     unsigned Iterations;
 
-    /// Stores the explicitly computed relative residual.
+    /// Stores the explicitly computed relative (or absolute,
+    /// if the rhs is zero) residual
     double Achieved_residual;
 
     /// Indicates whether the last solve converged.

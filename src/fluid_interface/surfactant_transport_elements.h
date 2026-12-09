@@ -201,7 +201,7 @@ namespace oomph
   class FluidInterfaceAdditionalValues<SurfactantTransportInterfaceElement>
   {
   public:
-    FluidInterfaceAdditionalValues<SurfactantTransportInterfaceElement>() {}
+    FluidInterfaceAdditionalValues() {}
 
     inline unsigned nadditional_values(const unsigned& n)
     {
@@ -255,10 +255,7 @@ namespace oomph
     : public SpinePointFluidInterfaceBoundingElement<ELEMENT>
   {
   public:
-    BoundingElementType<
-      SpineUpdateFluidInterfaceElement<SurfactantTransportInterfaceElement,
-                                       LineDerivatives,
-                                       ELEMENT>>()
+    BoundingElementType()
       : SpinePointFluidInterfaceBoundingElement<ELEMENT>()
     {
     }
@@ -293,10 +290,7 @@ namespace oomph
     : public SpinePointFluidInterfaceBoundingElement<ELEMENT>
   {
   public:
-    BoundingElementType<
-      SpineUpdateFluidInterfaceElement<SurfactantTransportInterfaceElement,
-                                       AxisymmetricDerivatives,
-                                       ELEMENT>>()
+    BoundingElementType()
       : SpinePointFluidInterfaceBoundingElement<ELEMENT>()
     {
     }
@@ -330,10 +324,7 @@ namespace oomph
     : public ElasticPointFluidInterfaceBoundingElement<ELEMENT>
   {
   public:
-    BoundingElementType<
-      ElasticUpdateFluidInterfaceElement<SurfactantTransportInterfaceElement,
-                                         AxisymmetricDerivatives,
-                                         ELEMENT>>()
+    BoundingElementType()
       : ElasticPointFluidInterfaceBoundingElement<ELEMENT>()
     {
     }
@@ -368,10 +359,7 @@ namespace oomph
     : public SpineLineFluidInterfaceBoundingElement<ELEMENT>
   {
   public:
-    BoundingElementType<
-      SpineUpdateFluidInterfaceElement<SurfactantTransportInterfaceElement,
-                                       SurfaceDerivatives,
-                                       ELEMENT>>()
+    BoundingElementType()
       : SpineLineFluidInterfaceBoundingElement<ELEMENT>()
     {
     }

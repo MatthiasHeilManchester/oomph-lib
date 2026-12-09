@@ -293,6 +293,12 @@ message(VERBOSE "<====== Starting oomph-lib library configuration ======>")
 # OOMPH_USE_<LIBRARY>_FROM flags
 include(OomphLocateThirdPartyLibs)
 
+# Trilinos 17 requires C++20 for all oomph-lib C++ sources. Trilinos 16
+# continues to use the project-wide C++17 setting above.
+if(OOMPH_HAS_NEW_TRILINOS)
+  set(CMAKE_CXX_STANDARD 20)
+endif()
+
 # Add C++ definitions for all of the defined (optional) third-party libraries,
 # e.g. -DOOMPH_HAS_CGAL, -DOOMPH_HAS_MUMPS, etc.
 oomph_add_c_compile_definitions(${EXTERNAL_DIST_CXX_DEFINITIONS})

@@ -231,7 +231,7 @@ class ElasticTwoDAnnularMesh : public virtual TwoDAnnularMesh<ELEMENT>,
 public:
   /// Constructor: Build mesh and copy Eulerian coords to Lagrangian
   /// ones so that the initial configuration is the stress-free one.
-  ElasticTwoDAnnularMesh<ELEMENT>(
+  ElasticTwoDAnnularMesh(
     const unsigned& ntheta,
     const unsigned& nr,
     const double& a,

@@ -424,7 +424,7 @@ namespace oomph
     /// ones so that the initial configuration is the stress-free one and
     /// assign boundary coordinates. Origin specifies
     /// an additional rigid-body displacement.
-    ElasticRectangularQuadMesh<ELEMENT>(
+    ElasticRectangularQuadMesh(
       const unsigned& nx,
       const unsigned& ny,
       const double& lx,
@@ -454,7 +454,7 @@ namespace oomph
     /// Constructor: Build mesh and copy Eulerian coords to Lagrangian
     /// ones so that the initial configuration is the stress-free one and
     /// assign boundary coordinates
-    ElasticRectangularQuadMesh<ELEMENT>(
+    ElasticRectangularQuadMesh(
       const unsigned& nx,
       const unsigned& ny,
       const double& lx,
@@ -479,7 +479,7 @@ namespace oomph
     /// ones so that the initial configuration is the stress-free one and
     /// assign boundary coordinates. This includes a boolean flag to specify
     /// if the mesh is periodic in the x-direction
-    ElasticRectangularQuadMesh<ELEMENT>(
+    ElasticRectangularQuadMesh(
       const unsigned& nx,
       const unsigned& ny,
       const double& lx,
@@ -572,7 +572,7 @@ namespace oomph
     /// ones so that the initial configuration is the stress-free one and
     /// assign boundary coordinates (variable Lagrangian coordinates along
     /// the relevant boundaries).
-    ElasticRefineableRectangularQuadMesh<ELEMENT>(
+    ElasticRefineableRectangularQuadMesh(
       const unsigned& nx,
       const unsigned& ny,
       const double& lx,
@@ -592,7 +592,7 @@ namespace oomph
     /// ones so that the initial configuration is the stress-free one and
     /// assign boundary coordinates. This includes a boolean flag to specify
     /// if the mesh is periodic in the x-direction
-    ElasticRefineableRectangularQuadMesh<ELEMENT>(
+    ElasticRefineableRectangularQuadMesh(
       const unsigned& nx,
       const unsigned& ny,
       const double& lx,
@@ -615,7 +615,7 @@ namespace oomph
     /// assign boundary coordinates (variable Lagrangian coordinates along
     /// the relevant boundaries). Origin specifies an additional rigid-body
     /// displacement.
-    ElasticRefineableRectangularQuadMesh<ELEMENT>(
+    ElasticRefineableRectangularQuadMesh(
       const unsigned& nx,
       const unsigned& ny,
       const double& lx,

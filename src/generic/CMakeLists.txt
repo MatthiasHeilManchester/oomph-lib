@@ -330,8 +330,6 @@ endif()
 if(OOMPH_HAS_OLD_TRILINOS)
   target_link_libraries(${LIBNAME} PUBLIC Trilinos::all_libs)
 elseif(OOMPH_HAS_NEW_TRILINOS)
-  # Trilinos 17 requires C++20, while the existing generic sources are not
-  # uniformly C++20-clean. Keep that requirement local to the new source.
   target_link_libraries(${LIBNAME} PUBLIC "$<LINK_ONLY:Trilinos::all_libs>")
   target_include_directories(
     ${LIBNAME}
@@ -340,8 +338,7 @@ elseif(OOMPH_HAS_NEW_TRILINOS)
             $<TARGET_PROPERTY:Teuchos::all_libs,INTERFACE_INCLUDE_DIRECTORIES>
             $<TARGET_PROPERTY:Kokkos::all_libs,INTERFACE_INCLUDE_DIRECTORIES>)
   set_source_files_properties(
-    trilinos_belos_solver.cc PROPERTIES COMPILE_FLAGS "-std=c++20"
-                                        COMPILE_DEFINITIONS KOKKOS_DEPENDENCE)
+    trilinos_belos_solver.cc PROPERTIES COMPILE_DEFINITIONS KOKKOS_DEPENDENCE)
 endif()
 
 if(OOMPH_HAS_MUMPS)
