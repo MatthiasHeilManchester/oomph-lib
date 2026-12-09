@@ -255,8 +255,7 @@ namespace oomph
     : public SpinePointFluidInterfaceBoundingElement<ELEMENT>
   {
   public:
-    BoundingElementType()
-      : SpinePointFluidInterfaceBoundingElement<ELEMENT>()
+    BoundingElementType() : SpinePointFluidInterfaceBoundingElement<ELEMENT>()
     {
     }
   };
@@ -290,8 +289,7 @@ namespace oomph
     : public SpinePointFluidInterfaceBoundingElement<ELEMENT>
   {
   public:
-    BoundingElementType()
-      : SpinePointFluidInterfaceBoundingElement<ELEMENT>()
+    BoundingElementType() : SpinePointFluidInterfaceBoundingElement<ELEMENT>()
     {
     }
   };
@@ -324,8 +322,7 @@ namespace oomph
     : public ElasticPointFluidInterfaceBoundingElement<ELEMENT>
   {
   public:
-    BoundingElementType()
-      : ElasticPointFluidInterfaceBoundingElement<ELEMENT>()
+    BoundingElementType() : ElasticPointFluidInterfaceBoundingElement<ELEMENT>()
     {
     }
   };
@@ -359,10 +356,7 @@ namespace oomph
     : public SpineLineFluidInterfaceBoundingElement<ELEMENT>
   {
   public:
-    BoundingElementType()
-      : SpineLineFluidInterfaceBoundingElement<ELEMENT>()
-    {
-    }
+    BoundingElementType() : SpineLineFluidInterfaceBoundingElement<ELEMENT>() {}
   };
 
 
