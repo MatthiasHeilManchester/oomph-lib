@@ -853,8 +853,8 @@ namespace oomph
       if (matrix_distributed)
       {
         // Do we store zero rows on the current processor?
-        int local_zero_row =
-          (this->distribution_pt()->nrow_local() == 0) ? 1 : 0;
+       int local_zero_row = 0;
+       if (this->distribution_pt()->nrow_local() == 0) local_zero_row=1;
 
         // Figure out what the other processors found
         int any_zero_row = 0;
@@ -5282,8 +5282,11 @@ namespace oomph
 #ifdef OOMPH_HAS_MPI
 #ifdef PARANOID
       // Does the current processor store zero rows of the matrix?
-      int local_zero_row =
-        (Internal_block_distribution_pt[block_i]->nrow_local() == 0) ? 1 : 0;
+     int local_zero_row = 0;
+     if (Internal_block_distribution_pt[block_i]->nrow_local() == 0)
+      {
+       local_zero_row=1;
+      }
       // What about everybody else?
       int any_zero_row = 0;
       MPI_Allreduce(&local_zero_row,

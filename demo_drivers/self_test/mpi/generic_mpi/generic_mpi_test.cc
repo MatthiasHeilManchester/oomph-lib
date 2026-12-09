@@ -45,7 +45,7 @@ namespace TestHelpers
  //============================================================================
  /// Throw an oomph-lib error if the supplied test condition is false.
  //============================================================================
- void process_test_outcome(const bool passed, const std::string& message)
+ void process_test_outcome(const bool& passed, const std::string& message)
  {
   if (!passed)
    {
@@ -59,11 +59,12 @@ namespace TestHelpers
  /// all ranks throw.
  //============================================================================
  void process_test_outcome_on_all_ranks(const OomphCommunicator* const comm_pt,
-                                        const bool passed,
+                                        const bool& passed,
                                         const std::string& message)
  {
   // Represent this rank's Boolean result by one (pass) or zero (fail).
-  unsigned local_passed = passed ? 1 : 0;
+  unsigned local_passed = 0;
+  if (passed) local_passed=1;
 
   // Form the logical AND of the local results and return it to every rank.
   unsigned all_passed = 0;
@@ -75,7 +76,9 @@ namespace TestHelpers
                 comm_pt->mpi_comm());
 
   // Throw on every rank if at least one rank reported a failure.
-  process_test_outcome(all_passed != 0, message);
+  bool test_passed=false;
+  if (all_passed != 0) test_passed=true;
+  process_test_outcome(test_passed, message);
  }
 
  //============================================================================
@@ -86,9 +89,9 @@ namespace TestHelpers
  //============================================================================
  void create_distribution_that_is_expected_to_be_illegal_and_check_that_it_is(
   const OomphCommunicator* const comm_pt,
-  const unsigned first_row,
-  const unsigned nrow_local,
-  const unsigned nrow)
+  const unsigned& first_row,
+  const unsigned& nrow_local,
+  const unsigned& nrow)
  {
   bool caught_error = false;
   try
@@ -371,11 +374,16 @@ int main(int argc, char* argv[])
    OomphCommunicator local_comm(comm_pt);
    Vector<int> empty_int_vector;
    Vector<double> empty_double_vector;
+   bool passed=false;
+   if (empty_int_vector.empty() && empty_double_vector.empty())
+    {
+     passed=true;
+    }
    local_comm.broadcast(0, empty_int_vector);
    local_comm.broadcast(0, empty_double_vector);
    process_test_outcome_on_all_ranks(
     comm_pt,
-    empty_int_vector.empty() && empty_double_vector.empty(),
+    passed,
     "Broadcasting an empty vector changed its size.");
   }
 
@@ -425,7 +433,7 @@ int main(int argc, char* argv[])
    LinearAlgebraDistribution unequal_distribution(
     comm_pt, unequal_first_row, unequal_nrow_local, unequal_nrow);
 
-   // check it out
+   // Evaluate the test
    success=(unequal_distribution.nrow_local() == unequal_nrow_local);
    process_test_outcome(
     success,
@@ -550,8 +558,10 @@ int main(int argc, char* argv[])
    unsigned zero_row_nrow = 1;
    if (nproc >= 3)
     {
-     zero_row_nrow_local = (my_rank < 2) ? 0 : 1;
-     zero_row_first_row = (my_rank < 2) ? 0 : my_rank - 2;
+     zero_row_nrow_local = 1;
+     if (my_rank < 2) zero_row_nrow_local=0;
+     zero_row_first_row = my_rank - 2;
+     if (my_rank < 2) zero_row_first_row=0;  
      zero_row_nrow = nproc - 2;
     }
    else if (my_rank == 1)
@@ -579,16 +589,26 @@ int main(int argc, char* argv[])
    // Check that each processor has been assigned the expected number of local
    // rows. In particular, this verifies that a processor which is meant to own
    // no rows has nrow_local()==0.
+   bool passed=false;
+   if (zero_row_distribution.nrow_local() == zero_row_nrow_local)
+    {
+     passed=true;
+    }
    process_test_outcome(
-    zero_row_distribution.nrow_local() == zero_row_nrow_local,
+    passed,
     "A valid distributed partition with zero-row processors was rejected.");
 
 
    // Check that the global size of the distribution is unchanged. nrow_local()
    // above is processor-specific, whereas nrow() is the total number of rows in
    // the distributed linear-algebra object across all processors.
+   bool passed2=false;
+   if (zero_row_distribution.nrow() == zero_row_nrow)
+    {
+     passed2=true;
+    }
    process_test_outcome(
-    zero_row_distribution.nrow() == zero_row_nrow,
+    passed2,
     "A valid zero-row partition has an incorrect global size.");
 
 
@@ -611,24 +631,35 @@ int main(int argc, char* argv[])
 
    // Reconstructing the distribution must not alter the number of rows owned
    // locally by any processor.
+   bool passed3=false;
+   if (zero_row_warning_distribution.nrow_local() == zero_row_nrow_local)
+    {
+     passed3=true;
+    }
    process_test_outcome(
-    zero_row_warning_distribution.nrow_local() == zero_row_nrow_local,
+    passed3,
     "A valid zero-row distribution changed its local row count.");
 
 
    // Check that processor 0 emitted the expected warning and that none of the
    // other processors emitted it. At this point the warning stream is still
    // redirected to zero_row_warning_stream on every processor.
-   const bool warning_was_emitted =
-    (my_rank == 0) ?
-    (zero_row_warning_stream.str().find(
-     "This distributed LinearAlgebraDistribution is legal") !=
-     std::string::npos) :
-    zero_row_warning_stream.str().empty();
+
+   // Was the string empty?
+   bool correct_warning_was_emitted = zero_row_warning_stream.str().empty();
+
+   // On processor 0 check that it wasn't but that it emitted the required warning
+   if (my_rank == 0)
+    {
+     correct_warning_was_emitted =
+      (zero_row_warning_stream.str().find(
+       "This distributed LinearAlgebraDistribution is legal") !=
+       std::string::npos);
+    }
 
    process_test_outcome_on_all_ranks(
     comm_pt,
-    warning_was_emitted,
+    correct_warning_was_emitted,
     "The zero-row distribution warning was not emitted once on rank 0.");
 
 
@@ -662,13 +693,22 @@ int main(int argc, char* argv[])
 
    // Trailing-zero partition: rank 0 owns the only global row 0, and
    // every other rank owns no rows.
-   const unsigned trailing_zero_first_row = (my_rank == 0) ? 0 : 1;
-   const unsigned trailing_zero_nrow_local = (my_rank == 0) ? 1 : 0;
+   unsigned trailing_zero_first_row = 1;
+   if (my_rank == 0) trailing_zero_first_row = 0;
+   unsigned trailing_zero_nrow_local = 0;
+   if (my_rank == 0) trailing_zero_nrow_local = 1;
+
    LinearAlgebraDistribution trailing_zero_distribution(
     comm_pt, trailing_zero_first_row, trailing_zero_nrow_local, 1);
+
+   bool test=false;
+   if (trailing_zero_distribution.nrow_local() == trailing_zero_nrow_local)
+    {
+     test=true;
+    }
    process_test_outcome_on_all_ranks(
     comm_pt,
-    trailing_zero_distribution.nrow_local() == trailing_zero_nrow_local,
+    test,
     "A valid partition with trailing zero-row processors was rejected.");
 
    if (nproc >= 3)
@@ -676,15 +716,23 @@ int main(int argc, char* argv[])
      // Interior-zero partition: rank 0 owns row 0, the final rank owns
      // row 1, and every intervening rank owns no rows.
      // This verifies that empty intervals need not occur only at an end.
-     const unsigned interior_zero_first_row = (my_rank == 0) ? 0 : 1;
-     const unsigned interior_zero_nrow_local =
-      (my_rank == 0 || my_rank == nproc - 1) ? 1 : 0;
+     unsigned interior_zero_first_row = 1;
+     if (my_rank == 0) interior_zero_first_row = 0;
+     unsigned interior_zero_nrow_local = 0;
+     if (my_rank == 0 || my_rank == nproc - 1) interior_zero_nrow_local = 1;
+
      LinearAlgebraDistribution interior_zero_distribution(
       comm_pt, interior_zero_first_row, interior_zero_nrow_local, 2);
+
+     bool test=false;
+     if (interior_zero_distribution.nrow_local() ==
+         interior_zero_nrow_local)
+      {
+       test=true;
+      }
      process_test_outcome_on_all_ranks(
       comm_pt,
-      interior_zero_distribution.nrow_local() ==
-      interior_zero_nrow_local,
+      test,
       "A valid partition with interior zero-row processors was rejected.");
     }
 
@@ -816,8 +864,8 @@ int main(int argc, char* argv[])
  if (nproc > 1)
   {
    const unsigned target_first_row = my_rank;
-   const unsigned target_nrow_local =
-    (my_rank == nproc - 1) ? nrow_global - nproc + 1 : 1;
+   unsigned target_nrow_local = 1;
+   if (my_rank == nproc - 1) target_nrow_local= nrow_global - nproc + 1;
    LinearAlgebraDistribution target_distribution(
     comm_pt, target_first_row, target_nrow_local, nrow_global);
    bool caught_unsupported_redistribution = false;
@@ -918,7 +966,14 @@ int main(int argc, char* argv[])
    caught_unsupported_global_data = true;
    error.disable_error_message();
   }
- process_test_outcome(caught_unsupported_global_data == (nproc > 1),
+ bool passed=false;
+ // This is clever: If number of processors is > 1 (true) unsupported data
+ // must be caught (true), otherwise it's the other way around. Thanks copilot.
+ if (caught_unsupported_global_data == (nproc > 1))
+  {
+   passed=true;
+  }
+ process_test_outcome(passed,
                       "Free problem-level global data had an unexpected MPI "
                       "support result.");
 

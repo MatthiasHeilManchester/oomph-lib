@@ -223,8 +223,11 @@ namespace oomph
     if (dist_matrix_pt->distribution_pt()->distributed())
     {
       // Do we store zero rows of the matrix?
-      const int local_zero_row =
-        (dist_matrix_pt->distribution_pt()->nrow_local() == 0) ? 1 : 0;
+     int local_zero_row = 0;
+     if (dist_matrix_pt->distribution_pt()->nrow_local() == 0)
+      {
+       local_zero_row = 1;
+      }
 
       // What about everybody else?
       int any_zero_row = 0;
