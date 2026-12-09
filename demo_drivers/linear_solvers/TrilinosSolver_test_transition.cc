@@ -385,12 +385,21 @@ int main(int argc, char **argv)
   problem.linear_solver_pt() = linear_solver_pt;
 
 #ifdef OOMPH_HAS_OLD_TRILINOS
+  
   linear_solver_pt->enable_doc_convergence_history();
   linear_solver_pt->open_convergence_history_file_stream("conv_history.dat");
+
 #endif
 
+
+  // Set tolerance (this is what the old trilinos used to have
+  // implicitly; the IterativeLinearSolver default of 1e-8 isn't
+  // sufficient for the Newton method to converge in one iteration
   linear_solver_pt->tolerance()=1.0e-10;
+
+  // Show timings
   linear_solver_pt->enable_doc_time();
+
   
   // // Loop over specific built-in Trilinos solvers
   // for (unsigned s=0; s<=2; s++)
@@ -451,6 +460,7 @@ int main(int argc, char **argv)
 
 
   // Check converged iteration count
+  //--------------------------------
   if (!linear_solver_pt->converged() ||
       linear_solver_pt->iterations() == 0 ||
       linear_solver_pt->iterations() > linear_solver_pt->max_iter())
@@ -466,15 +476,11 @@ int main(int argc, char **argv)
    }
   oomph_info << std::endl << std::endl;
   
-
-  // Delete Linear solver to check if if we can re-setup tpetra
-  oomph_info << "Deleting linear solver for Newton method" << std::endl;
-  delete linear_solver_pt;
-  linear_solver_pt=0;
-
   
   // Check both max-iteration policies with a small nonsingular system
+  //-------------------------------------------------------------------
   // that cannot converge in one GMRES iteration.
+  //---------------------------------------------
   LinearAlgebraDistribution test_dist(problem.communicator_pt(), 2, false);
   Vector<double> test_values(4);
   Vector<int> test_columns(4);
@@ -498,7 +504,6 @@ int main(int argc, char **argv)
   DoubleVector test_result;
   TrilinosBelosSolver max_iteration_solver;
 
-
   
   // Require convergence in one iteration to ridiculous tolerance
   // This shouldn't work...
@@ -509,7 +514,7 @@ int main(int argc, char **argv)
   max_iteration_solver.disable_error_after_max_iter();
   max_iteration_solver.solve(&test_matrix, test_rhs, test_result);
 
-  // If we got here the solver did not throw (as expected). Good.
+  // If we got here the solver did not throw (as expected). Good!
   // However, let's check if it actualy thinks it converged in one iteration
   // (which would be the other reason why it didn't throw)
   if (max_iteration_solver.converged() ||
@@ -526,11 +531,14 @@ int main(int argc, char **argv)
                << std::endl;
    }
   oomph_info << std::endl << std::endl;
-
+  
 
 
   // Do same solve but now throw an error if max iter is exceeded
+  //-------------------------------------------------------------
   max_iteration_solver.enable_error_after_max_iter();
+
+  // Error should be thrown and we'll catch it to check
   bool max_iteration_error_was_thrown = false;
   try
    {
@@ -549,7 +557,7 @@ int main(int argc, char **argv)
    }
   else
    {
-    oomph_info << "\n\n\nDo-throw-when-out-of-iterations test passed "
+    oomph_info << "\n\n\nDo-throw-when-out-of-iterations test passed."
                << std::endl;
    }
 
@@ -560,6 +568,7 @@ int main(int argc, char **argv)
   
   // delete the Trilinos solver
   delete linear_solver_pt;
+  
   //delete preconditioner_pt;  
   
  }

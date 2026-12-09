@@ -854,7 +854,7 @@ else
   echo "[OK] (Dummy for non-existent Trilinos)" >>validation.log
 fi
 
-# Transition-driver validation
+# Transition-driver validation // hierher do this properly once we have the final version!
 #-----------------------------
 for transition_test in \
   ../TrilinosSolver_test_transition_old_trilinos \
