@@ -125,7 +125,7 @@ namespace oomph
         const int nproc = dist_pt->communicator_pt()->nproc();
         const int my_rank = dist_pt->communicator_pt()->my_rank();
         int local_zero_row = nproc;
-        if (dist_pt->nrow_local() == 0) local_zero_row=my_rank;
+        if (dist_pt->nrow_local() == 0) local_zero_row = my_rank;
         int first_zero_row_rank = nproc;
         MPI_Allreduce(&local_zero_row,
                       &first_zero_row_rank,
