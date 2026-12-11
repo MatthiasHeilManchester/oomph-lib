@@ -435,14 +435,14 @@ namespace oomph
 
       // If we're not running the code in serial
       if (MPI_Helpers::mpi_has_been_initialised())
-       {
+      {
         if (dist_pt->communicator_pt()->nproc() > 1)
-         {
+        {
           // Throw a warning
           OomphLibWarning(
-           warning_message, OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
-         }
-       }
+            warning_message, OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
+        }
+      }
 #endif
 #endif
 
@@ -1108,14 +1108,14 @@ namespace oomph
 #ifdef OOMPH_HAS_MPI
     // Make sure that this is running in serial. Can't guarantee it'll
     // work when the problem is distributed over several processors
-   if (MPI_Helpers::mpi_has_been_initialised())
+    if (MPI_Helpers::mpi_has_been_initialised())
     {
-     if (MPI_Helpers::communicator_pt()->nproc() > 1)
+      if (MPI_Helpers::communicator_pt()->nproc() > 1)
       {
-       // Throw a warning
-       OomphLibWarning("Can't guarantee the MG solver will work in parallel!",
-                       OOMPH_CURRENT_FUNCTION,
-                       OOMPH_EXCEPTION_LOCATION);
+        // Throw a warning
+        OomphLibWarning("Can't guarantee the MG solver will work in parallel!",
+                        OOMPH_CURRENT_FUNCTION,
+                        OOMPH_EXCEPTION_LOCATION);
       }
     }
 #endif
@@ -1539,14 +1539,14 @@ namespace oomph
 
       // If we're not running the code in serial
       if (MPI_Helpers::mpi_has_been_initialised())
-       {
+      {
         if (dist_pt->communicator_pt()->nproc() > 1)
-         {
+        {
           // Throw a warning
           OomphLibWarning(
-           warning_message, OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
-         }
-       }
+            warning_message, OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
+        }
+      }
 #endif
 #endif
 
@@ -2703,16 +2703,16 @@ namespace oomph
         "Setup of pre- and post-smoother distribution ";
       warning_message += "has not been tested with MPI.";
 
-      // If we're not running the code in serial      
+      // If we're not running the code in serial
       if (MPI_Helpers::mpi_has_been_initialised())
-       {
+      {
         if (dist.communicator_pt()->nproc() > 1)
-         {
+        {
           // Throw a warning
           OomphLibWarning(
-           warning_message, OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
-         }
-       }
+            warning_message, OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
+        }
+      }
 #endif
 #endif
 
