@@ -1038,10 +1038,10 @@ namespace oomph
     MPI_has_been_initialised = true;
   }
 
- //=========================================================================
- /// Finalize MPI, first shutting down any Tpetra/Kokkos runtime
- /// initialized by oomph-lib.
- //=========================================================================
+  //=========================================================================
+  /// Finalize MPI, first shutting down any Tpetra/Kokkos runtime
+  /// initialized by oomph-lib.
+  //=========================================================================
   void MPI_Helpers::finalize()
   {
 #ifdef OOMPH_HAS_NEW_TRILINOS

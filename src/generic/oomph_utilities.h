@@ -849,10 +849,10 @@ namespace oomph
                      char** argv,
                      const bool& make_duplicate_of_mpi_comm_world = true);
 
-   
-   /// Finalize MPI, first shutting down any Tpetra/Kokkos runtime
-   /// initialized by oomph-lib.
-   static void finalize();
+
+    /// Finalize MPI, first shutting down any Tpetra/Kokkos runtime
+    /// initialized by oomph-lib.
+    static void finalize();
 
     /// access to global communicator. This is the oomph-lib equivalent of
     /// MPI_COMM_WORLD

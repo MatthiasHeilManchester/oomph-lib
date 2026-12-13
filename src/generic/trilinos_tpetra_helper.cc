@@ -154,15 +154,13 @@ namespace oomph
       if (!communicator_pt->serial_communicator() &&
           communicator_pt->mpi_comm() == MPI_COMM_NULL)
       {
-        throw OomphLibError(
-          "Cannot initialize Tpetra with MPI_COMM_NULL.",
-          OOMPH_CURRENT_FUNCTION,
-          OOMPH_EXCEPTION_LOCATION);
+        throw OomphLibError("Cannot initialize Tpetra with MPI_COMM_NULL.",
+                            OOMPH_CURRENT_FUNCTION,
+                            OOMPH_EXCEPTION_LOCATION);
       }
 #endif
 
-      OomphCommunicator* oomph_communicator_pt =
-        MPI_Helpers::communicator_pt();
+      OomphCommunicator* oomph_communicator_pt = MPI_Helpers::communicator_pt();
       if (oomph_communicator_pt == 0)
       {
         throw OomphLibError(
@@ -192,8 +190,7 @@ namespace oomph
 
       if (!Tpetra::isInitialized())
       {
-        const bool kokkos_was_initialized =
-          Kokkos::is_initialized();
+        const bool kokkos_was_initialized = Kokkos::is_initialized();
 
         Teuchos::RCP<const Teuchos::Comm<int>> communicator =
           create_teuchos_communicator(communicator_pt);
@@ -258,8 +255,7 @@ namespace oomph
         Tpetra::finalize();
       }
 
-      if (Kokkos_was_initialised_by_oomph &&
-          Kokkos::is_initialized() &&
+      if (Kokkos_was_initialised_by_oomph && Kokkos::is_initialized() &&
           !Kokkos::is_finalized())
       {
         Kokkos::finalize();
@@ -275,8 +271,8 @@ namespace oomph
     /// Construct a Teuchos communicator corresponding to an oomph-lib
     /// communicator.
     //=======================================================================
-    Teuchos::RCP<const Teuchos::Comm<int>>
-    create_teuchos_communicator(const OomphCommunicator* communicator_pt)
+    Teuchos::RCP<const Teuchos::Comm<int>> create_teuchos_communicator(
+      const OomphCommunicator* communicator_pt)
     {
       if (communicator_pt == 0)
       {
@@ -311,8 +307,8 @@ namespace oomph
     //=======================================================================
     /// Append a local validation error to an existing diagnostic.
     //=======================================================================
-    static void append_validation_error(
-      std::string& validation_error, const std::string& additional_error)
+    static void append_validation_error(std::string& validation_error,
+                                        const std::string& additional_error)
     {
       if (validation_error.empty())
       {
@@ -441,25 +437,19 @@ namespace oomph
           }
 
           throw OomphLibError(
-            validation_error,
-            OOMPH_CURRENT_FUNCTION,
-            OOMPH_EXCEPTION_LOCATION);
+            validation_error, OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
         }
       }
       else if (local_validation_failed)
       {
         throw OomphLibError(
-          validation_error,
-          OOMPH_CURRENT_FUNCTION,
-          OOMPH_EXCEPTION_LOCATION);
+          validation_error, OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
       }
 #else
       if (local_validation_failed)
       {
         throw OomphLibError(
-          validation_error,
-          OOMPH_CURRENT_FUNCTION,
-          OOMPH_EXCEPTION_LOCATION);
+          validation_error, OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
       }
 #endif
     }
@@ -468,8 +458,8 @@ namespace oomph
     //=======================================================================
     /// Construct a Tpetra map corresponding to an oomph-lib distribution.
     //=======================================================================
-    Teuchos::RCP<const TpetraMap>
-    create_map(const LinearAlgebraDistribution* distribution_pt)
+    Teuchos::RCP<const TpetraMap> create_map(
+      const LinearAlgebraDistribution* distribution_pt)
     {
       if (distribution_pt == 0)
       {
@@ -523,8 +513,7 @@ namespace oomph
     {
       Teuchos::RCP<const TpetraMap> map_pt = create_map(distribution_pt);
 
-      const unsigned expected_local_row_count =
-        distribution_pt->nrow_local();
+      const unsigned expected_local_row_count = distribution_pt->nrow_local();
       if (map_pt->getLocalNumElements() != expected_local_row_count)
       {
         throw OomphLibError(
@@ -548,8 +537,7 @@ namespace oomph
         const TpetraGlobalOrdinal expected_global_row =
           static_cast<TpetraGlobalOrdinal>(first_row + local_row);
         const TpetraGlobalOrdinal actual_global_row =
-          map_pt->getGlobalElement(
-            static_cast<TpetraLocalOrdinal>(local_row));
+          map_pt->getGlobalElement(static_cast<TpetraLocalOrdinal>(local_row));
         if (actual_global_row != expected_global_row)
         {
           throw OomphLibError(

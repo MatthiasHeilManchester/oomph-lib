@@ -38,7 +38,7 @@ namespace oomph
 {
   //===========================================================================
   /// Helper functions for Tpetra initialisation, shutdown and map
-  /// construction. 
+  /// construction.
   //===========================================================================
   namespace TpetraHelper
   {
@@ -59,19 +59,19 @@ namespace oomph
     /// Construct a Teuchos communicator corresponding to an oomph-lib
     /// communicator. The returned communicator does not own the underlying
     /// MPI communicator.
-    Teuchos::RCP<const Teuchos::Comm<int>>
-    create_teuchos_communicator(const OomphCommunicator* communicator_pt);
+    Teuchos::RCP<const Teuchos::Comm<int>> create_teuchos_communicator(
+      const OomphCommunicator* communicator_pt);
 
     /// Construct a Tpetra map corresponding to an oomph-lib distribution.
     /// This performs the Tpetra-specific collective validation required
     /// before entering the collective Tpetra map constructor.
-    Teuchos::RCP<const TpetraMap>
-    create_map(const LinearAlgebraDistribution* distribution_pt);
+    Teuchos::RCP<const TpetraMap> create_map(
+      const LinearAlgebraDistribution* distribution_pt);
 
     /// Construct and check a Tpetra map for the Stage 1 prerequisite tests.
     void check_map_construction(
       const LinearAlgebraDistribution* distribution_pt);
-    
+
   } // namespace TpetraHelper
 } // namespace oomph
 
