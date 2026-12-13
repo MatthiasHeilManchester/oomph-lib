@@ -31,6 +31,10 @@ set(SUBDIRS
     faceted_surface_vtu_output
     geom_object_fd)
 
+if(OOMPH_HAS_NEW_TRILINOS)
+  list(APPEND SUBDIRS trilinos_tpetra)
+endif()
+
 if(OOMPH_HAS_MPI)
   list(APPEND SUBDIRS mpi)
 endif()

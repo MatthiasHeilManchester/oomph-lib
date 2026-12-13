@@ -41,6 +41,7 @@
 #include "Tpetra_Details_DefaultTypes.hpp"
 #include "Tpetra_Map.hpp"
 #include "Tpetra_MultiVector.hpp"
+#include "trilinos_tpetra_helper.h"
 
 namespace oomph
 {
@@ -49,55 +50,6 @@ namespace oomph
   /////////////////////////////////////////////////////////////////////////////
   /////////////////////////////////////////////////////////////////////////////
   /////////////////////////////////////////////////////////////////////////////
-
-
-  // hierher ultimately move this into a separate file that can be
-  // accessed by other files that use trilinos17/tpetra
-
-  /// Namespace for Tpetra initialisation and shutdown
-  //  ----------------
-  namespace TpetraHelper
-  {
-
-    /// Wrapper for Tpetra::finalize() so we can see it in action
-    void wrapper_to_finalize()
-    {
-      oomph_info << "Calling Tpetra::finalize() from "
-                 << "TpetraHelper::wrapper_to_finalize()" << std::endl;
-      Tpetra::finalize();
-    }
-
-
-    /// If Tpetra hasn't been inialised yet, do it here and
-    /// make oomph-lib in charge of finalising it at exit
-    void setup_tpetra()
-    {
-      // If Tpetra hasn't been initialised yet do it here
-      if (!Tpetra::isInitialized())
-      {
-        // hierher serial? This will need to be changed when we
-        // go parallel
-        Teuchos::RCP<const Teuchos::Comm<int>> serial_comm =
-          Teuchos::rcp(new Teuchos::SerialComm<int>());
-        int argc = 0;
-        char** argv = 0;
-        Tpetra::initialize(&argc, &argv, serial_comm);
-
-        // Tpetra can't be initialised/finalized repeatedly
-        // so only shut it down at the end!
-        // hierher revisit when we have a proper MPI installation,
-        // but it should be ok:
-        // src/trilinos17/packages/tpetra/core/src/Tpetra_Core.hpp
-        // shows that Tpetra sensibly handles the initialisation/
-        // finalisation of (in order) Tpetra, Kokkos and MPI.
-        std::atexit(wrapper_to_finalize);
-
-        oomph_info << "oomph-lib initialised Tpetra; it will be  "
-                   << "finalised when program exits" << std::endl;
-      }
-    }
-
-  } // namespace TpetraHelper
 
 
   /////////////////////////////////////////////////////////////////////////////
@@ -463,14 +415,12 @@ namespace oomph
       // Time transfer to Tpetra format
       const double tpetra_transfer_start = TimingHelpers::timer();
 
-      // Make sure tpetra is set up (and do so if not)
-      TpetraHelper::setup_tpetra();
-
-      // Get communicator
-      // hierher careful: this looks intrinsically serial.
-      // handle mpi properly, if required using OOMPH_HAS_MPI
+      // Get the communicator associated with the oomph-lib distribution.
+      TpetraHelper::setup_tpetra(
+        cr_matrix_pt->distribution_pt()->communicator_pt());
       Teuchos::RCP<const Teuchos::Comm<int>> comm =
-        Teuchos::rcp(new Teuchos::SerialComm<int>());
+        TpetraHelper::create_teuchos_communicator(
+          cr_matrix_pt->distribution_pt()->communicator_pt());
 
       const Tpetra::global_size_t global_size =
         static_cast<Tpetra::global_size_t>(cr_matrix_pt->nrow());

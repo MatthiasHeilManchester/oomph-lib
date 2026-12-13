@@ -39,6 +39,10 @@
 #include "Vector.h"
 #include "matrices.h"
 
+#ifdef OOMPH_HAS_NEW_TRILINOS
+#include "trilinos_tpetra_helper.h"
+#endif
+
 namespace oomph
 {
   //======start_of_ANSIEscapeCode_namespace=============================
@@ -1034,18 +1038,35 @@ namespace oomph
     MPI_has_been_initialised = true;
   }
 
-  //=========================================================================
-  /// finalize mpi
-  //=========================================================================
+ //=========================================================================
+ /// Finalize MPI, first shutting down any Tpetra/Kokkos runtime
+ /// initialized by oomph-lib.
+ //=========================================================================
   void MPI_Helpers::finalize()
   {
+#ifdef OOMPH_HAS_NEW_TRILINOS
+    TpetraHelper::finalize();
+#endif
+
     // delete the communicator
     delete Communicator_pt;
+    Communicator_pt = 0;
 
-    // and call MPI_Finalize and record that it's on longer alive
+    // Finalize MPI if it is still active, and update oomph-lib's state.
 #ifdef OOMPH_HAS_MPI
     MPI_has_been_initialised = false;
-    MPI_Finalize();
+    // Bools as ints because of imposed MPI interface
+    int mpi_is_initialised = 0;
+    int mpi_is_finalised = 0;
+    MPI_Initialized(&mpi_is_initialised);
+    if (mpi_is_initialised != 0)
+    {
+      MPI_Finalized(&mpi_is_finalised);
+      if (mpi_is_finalised == 0)
+      {
+        MPI_Finalize();
+      }
+    }
 #endif
   }
 

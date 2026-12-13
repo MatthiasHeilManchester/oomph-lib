@@ -226,8 +226,8 @@ if(OOMPH_HAS_OLD_TRILINOS)
 endif()
 
 if(OOMPH_HAS_NEW_TRILINOS)
-  list(APPEND HEADERS trilinos_belos_solver.h)
-  list(APPEND SOURCES trilinos_belos_solver.cc)
+  list(APPEND HEADERS trilinos_belos_solver.h trilinos_tpetra_helper.h)
+  list(APPEND SOURCES trilinos_belos_solver.cc trilinos_tpetra_helper.cc)
 endif()
 
 if(OOMPH_HAS_MUMPS)
@@ -330,7 +330,7 @@ endif()
 if(OOMPH_HAS_OLD_TRILINOS)
   target_link_libraries(${LIBNAME} PUBLIC Trilinos::all_libs)
 elseif(OOMPH_HAS_NEW_TRILINOS)
-  target_link_libraries(${LIBNAME} PUBLIC "$<LINK_ONLY:Trilinos::all_libs>")
+  target_link_libraries(${LIBNAME} PUBLIC Trilinos::all_libs)
   target_include_directories(
     ${LIBNAME}
     PRIVATE $<TARGET_PROPERTY:Belos::all_libs,INTERFACE_INCLUDE_DIRECTORIES>

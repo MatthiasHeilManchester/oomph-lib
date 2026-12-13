@@ -412,10 +412,11 @@ namespace oomph
       return First_row;
     }
 
-  private:
+  public:
     /// Validate the ownership model used by distributed linear algebra.
     void validate_distribution() const;
 
+  private:
     /// Has the warning about zero-row processors already been issued?
     static bool Zero_row_distribution_warning_has_been_issued;
 
