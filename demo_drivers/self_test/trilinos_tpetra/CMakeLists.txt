@@ -39,8 +39,8 @@ oomph_add_test(
   SILENCE_MISSING_VALIDATA_WARNING)
 
 if(OOMPH_HAS_MPI)
-  set_tests_properties(self_test.trilinos_tpetra PROPERTIES PROCESSORS
-                                                            ${OOMPH_MPI_NUM_PROC})
+  set_tests_properties(self_test.trilinos_tpetra
+                       PROPERTIES PROCESSORS ${OOMPH_MPI_NUM_PROC})
 endif()
 
 message(VERBOSE "Leaving trilinos_tpetra subdirectory")
