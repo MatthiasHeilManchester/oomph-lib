@@ -26,7 +26,7 @@ oomph_add_executable(
   LIBRARIES oomph::generic)
 
 if(OOMPH_HAS_MPI)
-  set(TRILINOS_TPETRA_MPI_COMMAND "${OOMPH_MPI_RUN_COMMAND}")
+  set(TRILINOS_TPETRA_MPI_COMMAND "${OOMPH_MPI_VARIABLENP_RUN_COMMAND}")
 else()
   set(TRILINOS_TPETRA_MPI_COMMAND "")
 endif()
@@ -34,8 +34,8 @@ endif()
 oomph_add_test(
   TEST_NAME self_test.trilinos_tpetra
   DEPENDS_ON trilinos_tpetra_prerequisite_test
-  COMMAND ./validate_stage1.sh "${TRILINOS_TPETRA_MPI_COMMAND}"
-  TEST_FILES validate_stage1.sh
+  COMMAND ./validate.sh ${OOMPH_ROOT_DIR} "${TRILINOS_TPETRA_MPI_COMMAND}"
+  TEST_FILES validate.sh
   SILENCE_MISSING_VALIDATA_WARNING)
 
 if(OOMPH_HAS_MPI)

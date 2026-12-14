@@ -505,9 +505,11 @@ namespace oomph
     }
 
 
-    //=======================================================================
-    /// Construct and check a Tpetra map for the Stage 1 prerequisite tests.
-    //=======================================================================
+   //=======================================================================
+   /// Construct and check a Tpetra map from the given distribution.
+   /// Throws an oomph-lib error if the generated Tpetra map is inconsistent
+   /// with the specified oomph-lib distribution. 
+   //=======================================================================
     void check_map_construction(
       const LinearAlgebraDistribution* distribution_pt)
     {
