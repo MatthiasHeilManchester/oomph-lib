@@ -421,10 +421,12 @@ int main(int argc, char* argv[])
 
 
  // Only output from processor 0.
- MPIOutputModifier* output_mod_pt=dynamic_cast<MPIOutputModifier*>(oomph_info.output_modifier_pt());
+#ifdef OOMPH_HAS_MPI
+ MPIOutputModifier* output_mod_pt=dynamic_cast<MPIOutputModifier*>
+  (oomph_info.output_modifier_pt());
  oomph_info << "modpt " << output_mod_pt << std::endl;
  output_mod_pt->restrict_output_to_single_processor();
-
+#endif
  
  // MPI, Tpetra etc. should only be inialised once per run so we have to
  // test the two cases (oomph-lib or externally initialised) in
