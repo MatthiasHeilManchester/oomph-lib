@@ -45,8 +45,7 @@ oomph_add_test(
 
 if(OOMPH_HAS_MPI)
   set_tests_properties(self_test.trilinos_tpetra
-                       PROPERTIES PROCESSORS ${OOMPH_MPI_NUM_PROC}
-                                  TIMEOUT 300)
+                       PROPERTIES PROCESSORS ${OOMPH_MPI_NUM_PROC} TIMEOUT 300)
 else()
   set_tests_properties(self_test.trilinos_tpetra PROPERTIES TIMEOUT 300)
 endif()
