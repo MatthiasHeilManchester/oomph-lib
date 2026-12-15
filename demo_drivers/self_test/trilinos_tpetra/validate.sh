@@ -6,8 +6,10 @@ OOMPH_ROOT_DIR=$1
 # Receive the mpirun command as the second argument
 MPI_VARIABLENP_RUN_COMMAND="$2"
 
-#Set the number of tests to be checked
-NUM_TESTS=1
+# Set the number of validation groups whose successful completion is checked
+# by validate_ok_count below. The prerequisite group and the distributed
+# Belos solve group each contribute one OK entry to the validation log.
+NUM_TESTS=2
 
 # Doc what we're using to run tests on two processors
 echo " " 
@@ -25,7 +27,10 @@ cd Validation
 
 
 
-# Validation for trilinos tpetra  tests
+# First validate the Tpetra runtime, communicator and distribution
+# prerequisites. Each of the four process counts is tested with both the
+# oomph-lib-owned and externally supplied communicator configurations.
+# There are therefore eight prerequisite executions in total.
 #---------------------------------
 echo "Running trilinos tpetra tests "
 np_list="1 2 3 4"
@@ -50,13 +55,42 @@ echo "Validation directory: " >> validation.log
 echo " " >> validation.log
 echo "  " `pwd` >> validation.log
 echo " " >> validation.log
-npass=`cat OUTPUT_*  | grep -c "Test for tepetra setup passed"`
-
+npass=`cat OUTPUT_owned_np* OUTPUT_external_np* 2>/dev/null | grep -c "Test for tepetra setup passed"`
 
 if [ $npass -eq 8 ]; then
     echo "   [OK] -- 8 sub-tests passed" >> validation.log
 else
     echo "   [FAILED] -- only "$npass" sub-tests passed." >> validation.log
+fi
+
+#----------------------------------------------------------------------
+
+echo " " >> validation.log
+echo "trilinos belos distributed solve validation" >> validation.log
+echo "------------------------------------------" >> validation.log
+
+# Run the direct distributed Belos test with one, two, three and four
+# processes. The test itself exercises uneven ownership, leading/trailing
+# zero-row ranks, an interior zero-row rank where possible, off-process
+# matrix couplings, known-solution verification, invalid-column rejection
+# and mismatched-distribution rejection.
+echo " " >> validation.log
+
+for np in `echo $np_list`; do
+    MPI_RUN_COMMAND=`echo $MPI_VARIABLENP_RUN_COMMAND | sed -e "s/OOMPHNP/$np/g"`
+    if test -n "$MPI_RUN_COMMAND"; then
+        $MPI_RUN_COMMAND ../trilinos_tpetra_belos_test > OUTPUT_BELOS_np$np
+    else
+        ../trilinos_tpetra_belos_test > OUTPUT_BELOS_np$np
+    fi
+done
+
+nbelos=`cat OUTPUT_BELOS_np* 2>/dev/null | grep -c "Test for distributed belos gmres passed"`
+if [ $nbelos -eq 4 ]; then
+    echo "   [OK] -- 4 distributed Belos sub-tests passed" >> validation.log
+else
+    echo "   [FAILED] -- only "$nbelos" distributed Belos sub-tests passed." \
+        >> validation.log
 fi
 
 #----------------------------------------------------------------------

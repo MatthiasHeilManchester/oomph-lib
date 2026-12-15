@@ -31,6 +31,10 @@
 #include <limits>
 #include <sstream>
 
+#ifdef OOMPH_HAS_MPI
+#include "mpi.h"
+#endif
+
 #include "BelosLinearProblem.hpp"
 #include "BelosPseudoBlockGmresSolMgr.hpp"
 #include "BelosTypes.hpp"
@@ -84,58 +88,54 @@ namespace oomph
       PseudoBlockGmresSolMgr<BelosScalar, BelosMultiVector, BelosOperator>;
 
 
-    /// Check oomph-lib distribution to ensure that it's serial (hierher can
-    /// relax this later when mpi is back in) and consistently set up.
-    void check_serial_distribution(const LinearAlgebraDistribution* dist_pt,
-                                   const std::string& object_name)
+    /// Check a local validation result on all MPI processes before any
+    /// subsequent collective operation is entered.
+    void check_collective_validation(
+      const bool& local_validation_failed,
+      const std::string& local_error,
+      const OomphCommunicator* communicator_pt)
     {
-      // distribution has to have been built
-      if (dist_pt == 0 || !dist_pt->built())
+      int local_failure = 0;
+      if (local_validation_failed)
       {
-        std::ostringstream error_message;
-        error_message << "The " << object_name
-                      << " distribution has not been built.";
-        throw OomphLibError(error_message.str(),
-                            OOMPH_CURRENT_FUNCTION,
-                            OOMPH_EXCEPTION_LOCATION);
+        local_failure = 1;
       }
+      int any_failure = local_failure;
 
-      // Must have a communictor (at least a fake serial one!)
-      if (dist_pt->communicator_pt() == 0)
+#ifdef OOMPH_HAS_MPI
+      if (!communicator_pt->serial_communicator())
       {
-        std::ostringstream error_message;
-        error_message << "The " << object_name
-                      << " has no associated oomph-lib communicator.";
-        throw OomphLibError(error_message.str(),
-                            OOMPH_CURRENT_FUNCTION,
-                            OOMPH_EXCEPTION_LOCATION);
+        MPI_Allreduce(&local_failure,
+                      &any_failure,
+                      1,
+                      MPI_INT,
+                      MPI_MAX,
+                      communicator_pt->mpi_comm());
       }
+#endif
 
-
-      // Are we doing a serial run?
-      if (dist_pt->communicator_pt()->nproc() != 1)
+      if (any_failure != 0)
       {
-        // hierher currently we can only handle single processor run
-        std::ostringstream error_message;
-        error_message << "TrilinosBelosSolver is serial-only, but the "
-                      << object_name << " communicator contains "
-                      << dist_pt->communicator_pt()->nproc() << " processes.";
-        throw OomphLibError(error_message.str(),
-                            OOMPH_CURRENT_FUNCTION,
-                            OOMPH_EXCEPTION_LOCATION);
+        std::string error = local_error;
+        if (error.empty())
+        {
+          error = "Another MPI process rejected the TrilinosBelosSolver "
+                  "inputs.";
+        }
+        throw OomphLibError(
+          error, OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
       }
+    }
 
-      /// Serial solve: has to hold all rows, starting from zero.
-      if ((dist_pt->first_row() != 0) ||
-          (dist_pt->nrow_local() != dist_pt->nrow()))
-      {
-        std::ostringstream error_message;
-        error_message << "The " << object_name
-                      << " distribution is not a contiguous serial layout.";
-        throw OomphLibError(error_message.str(),
-                            OOMPH_CURRENT_FUNCTION,
-                            OOMPH_EXCEPTION_LOCATION);
-      }
+
+    /// Check that an unsigned oomph-lib index can be represented by a Tpetra
+    /// ordinal.
+    template<class Ordinal>
+    bool fits_tpetra_ordinal(const unsigned long long& value)
+    {
+      return value <=
+             static_cast<unsigned long long>(
+               std::numeric_limits<Ordinal>::max());
     }
 
 
@@ -144,84 +144,242 @@ namespace oomph
                                   const DoubleVector& rhs,
                                   const DoubleVector& result)
     {
+      const LinearAlgebraDistribution* matrix_dist_pt =
+        matrix_pt->distribution_pt();
+      const OomphCommunicator* communicator_pt = 0;
+      if (matrix_dist_pt != 0)
+      {
+        communicator_pt = matrix_dist_pt->communicator_pt();
+      }
+
+      // The matrix distribution is needed to communicate validation results.
+      if (communicator_pt == 0)
+      {
+        throw OomphLibError(
+          "The CRDoubleMatrix passed to TrilinosBelosSolver has no "
+          "associated communicator.",
+          OOMPH_CURRENT_FUNCTION,
+          OOMPH_EXCEPTION_LOCATION);
+      }
+
+      bool local_validation_failed = false;
+      std::string validation_error;
+      const auto append_error = [&validation_error](
+                                  const std::string& error) {
+        if (validation_error.empty())
+        {
+          validation_error = error;
+        }
+        else
+        {
+          validation_error += "\n";
+          validation_error += error;
+        }
+      };
+
       // Matrix has to have been built
       if (!matrix_pt->built())
       {
-        throw OomphLibError("The CRDoubleMatrix passed to "
-                            "TrilinosBelosSolver has not been built.",
-                            OOMPH_CURRENT_FUNCTION,
-                            OOMPH_EXCEPTION_LOCATION);
+        local_validation_failed = true;
+        append_error("The CRDoubleMatrix passed to TrilinosBelosSolver has "
+                     "not been built.");
       }
 
-      // Matrix has to be square
+      // Matrix has to be square.
       if (matrix_pt->nrow() != matrix_pt->ncol())
       {
+        local_validation_failed = true;
         std::ostringstream error_message;
         error_message << "TrilinosBelosSolver requires a square matrix, but "
                       << "the matrix is " << matrix_pt->nrow() << " by "
                       << matrix_pt->ncol() << ".";
-        throw OomphLibError(error_message.str(),
-                            OOMPH_CURRENT_FUNCTION,
-                            OOMPH_EXCEPTION_LOCATION);
+        append_error(error_message.str());
       }
 
-      //// RHS has to have been built
+      const LinearAlgebraDistribution* rhs_dist_pt = rhs.distribution_pt();
+      const LinearAlgebraDistribution* result_dist_pt =
+        result.distribution_pt();
+
+      // RHS has to have been built.
       if (!rhs.built())
       {
-        throw OomphLibError(
-          "The RHS passed to TrilinosBelosSolver has not been built.",
-          OOMPH_CURRENT_FUNCTION,
-          OOMPH_EXCEPTION_LOCATION);
+        local_validation_failed = true;
+        append_error("The RHS passed to TrilinosBelosSolver has not been "
+                     "built.");
       }
-
 
       /// Size of rhs = size of matrix?
       if (matrix_pt->nrow() != rhs.nrow())
       {
-        throw OomphLibError("The matrix and RHS dimensions do not agree in "
-                            "TrilinosBelosSolver.",
-                            OOMPH_CURRENT_FUNCTION,
-                            OOMPH_EXCEPTION_LOCATION);
+        local_validation_failed = true;
+        append_error("The matrix and RHS dimensions do not agree in "
+                     "TrilinosBelosSolver.");
       }
 
-
-      // Check distributions -- hierher they currently have to be serial!
-      check_serial_distribution(matrix_pt->distribution_pt(), "matrix");
-      check_serial_distribution(rhs.distribution_pt(), "RHS");
-
-      // Matrix and vectors have to have the same distributions
-      if (*matrix_pt->distribution_pt() != *rhs.distribution_pt())
+      // Check distributions and communicators.
+      if (matrix_dist_pt == 0 || !matrix_dist_pt->built())
       {
-        throw OomphLibError("The matrix and RHS distributions must agree in "
-                            "TrilinosBelosSolver.",
-                            OOMPH_CURRENT_FUNCTION,
-                            OOMPH_EXCEPTION_LOCATION);
+        local_validation_failed = true;
+        append_error("The matrix distribution has not been built.");
+      }
+      else if (matrix_dist_pt->nrow() == 0)
+      {
+        local_validation_failed = true;
+        append_error("The matrix distribution contains no global rows.");
       }
 
-      // Result vector has to have been built
+      if (rhs_dist_pt == 0 || !rhs_dist_pt->built())
+      {
+        local_validation_failed = true;
+        append_error("The RHS distribution has not been built.");
+      }
+      else if (rhs_dist_pt->communicator_pt() == 0)
+      {
+        local_validation_failed = true;
+        append_error("The RHS has no associated communicator.");
+      }
+      else if (matrix_dist_pt != 0 &&
+               matrix_dist_pt->communicator_pt() != 0 &&
+               *matrix_dist_pt->communicator_pt() !=
+                 *rhs_dist_pt->communicator_pt())
+      {
+        local_validation_failed = true;
+        append_error("The matrix and RHS communicators must agree in "
+                     "TrilinosBelosSolver.");
+      }
+
       if (!result.built())
       {
-        throw OomphLibError(
-          "The result distribution must be built before entering the "
-          "TrilinosBelosSolver conversion boundary.",
-          OOMPH_CURRENT_FUNCTION,
-          OOMPH_EXCEPTION_LOCATION);
+        local_validation_failed = true;
+        append_error("The result vector has not been built.");
       }
-
-      // Check the distribution of the result vector
-      // hierher it currently has to be serial!
-      check_serial_distribution(result.distribution_pt(), "result");
-
-      // Size and distribution of rhs and result have to match
-      if (result.nrow() != rhs.nrow() ||
-          *result.distribution_pt() != *rhs.distribution_pt())
+      else if (result_dist_pt == 0 || !result_dist_pt->built())
       {
-        throw OomphLibError(
-          "The result dimensions and distribution must agree with the RHS "
-          "in TrilinosBelosSolver.",
-          OOMPH_CURRENT_FUNCTION,
-          OOMPH_EXCEPTION_LOCATION);
+        local_validation_failed = true;
+        append_error("The result distribution has not been built.");
       }
+      else if (result_dist_pt->communicator_pt() == 0)
+      {
+        local_validation_failed = true;
+        append_error("The result has no associated communicator.");
+      }
+      else if (matrix_dist_pt != 0 &&
+               matrix_dist_pt->communicator_pt() != 0 &&
+               *matrix_dist_pt->communicator_pt() !=
+                 *result_dist_pt->communicator_pt())
+      {
+        local_validation_failed = true;
+        append_error("The matrix and result communicators must agree in "
+                     "TrilinosBelosSolver.");
+      }
+
+      // Matrix and vectors have to have the same distributions.
+      if (matrix_dist_pt != 0 && rhs_dist_pt != 0 &&
+          matrix_dist_pt->built() && rhs_dist_pt->built() &&
+          *matrix_dist_pt != *rhs_dist_pt)
+      {
+        local_validation_failed = true;
+        append_error("The matrix and RHS distributions must agree in "
+                     "TrilinosBelosSolver.");
+      }
+
+      if (rhs_dist_pt != 0 && result_dist_pt != 0 && rhs_dist_pt->built() &&
+          result_dist_pt->built() && *result_dist_pt != *rhs_dist_pt)
+      {
+        local_validation_failed = true;
+        append_error("The result dimensions and distribution must agree with "
+                     "the RHS in TrilinosBelosSolver.");
+      }
+
+      if (result.nrow() != rhs.nrow() ||
+          (result_dist_pt != 0 && rhs_dist_pt != 0 &&
+           result_dist_pt->built() && rhs_dist_pt->built() &&
+           result_dist_pt->nrow_local() != rhs_dist_pt->nrow_local()))
+      {
+        local_validation_failed = true;
+        append_error("The result dimensions and local distribution must "
+                     "agree with the RHS in TrilinosBelosSolver.");
+      }
+
+      // Validate local CSR structure and matrix columns before Tpetra
+      // collectives are entered.
+      if (matrix_pt->built() && matrix_dist_pt != 0 &&
+          matrix_dist_pt->built())
+      {
+        const unsigned nrow_local = matrix_dist_pt->nrow_local();
+        const unsigned ncol = matrix_pt->ncol();
+        const unsigned nnz = matrix_pt->nnz();
+        const int* row_start = matrix_pt->row_start();
+        const int* column_index = matrix_pt->column_index();
+        for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
+        {
+          const int row_begin = row_start[local_row];
+          const int row_end = row_start[local_row + 1];
+          if (row_begin < 0 || row_end < row_begin ||
+              static_cast<unsigned long long>(row_end) >
+                static_cast<unsigned long long>(nnz))
+          {
+            local_validation_failed = true;
+            append_error("CRDoubleMatrix contains an invalid local CSR "
+                         "row-pointer range.");
+            break;
+          }
+
+          for (int entry = row_begin; entry < row_end; ++entry)
+          {
+            const int column = column_index[entry];
+            if (column < 0 ||
+                static_cast<unsigned long long>(column) >=
+                  static_cast<unsigned long long>(ncol))
+            {
+              local_validation_failed = true;
+              std::ostringstream error_message;
+              error_message
+                << "CRDoubleMatrix contains an out-of-range column index "
+                << column << ".";
+              append_error(error_message.str());
+              break;
+            }
+          }
+        }
+
+        if (row_start[nrow_local] < 0 ||
+            static_cast<unsigned long long>(row_start[nrow_local]) !=
+              static_cast<unsigned long long>(nnz))
+        {
+          local_validation_failed = true;
+          append_error("CRDoubleMatrix has an invalid final local CSR "
+                       "row-pointer value.");
+        }
+
+        if (!fits_tpetra_ordinal<BelosLocalOrdinal>(
+              static_cast<unsigned long long>(nrow_local)))
+        {
+          local_validation_failed = true;
+          append_error("The local row count cannot be represented by "
+                       "Tpetra's local ordinal type.");
+        }
+
+        if (!fits_tpetra_ordinal<BelosGlobalOrdinal>(
+              static_cast<unsigned long long>(matrix_pt->nrow())))
+        {
+          local_validation_failed = true;
+          append_error("The global row count cannot be represented by "
+                       "Tpetra's global ordinal type.");
+        }
+      }
+
+      if (rhs.built() && rhs_dist_pt != 0 && rhs_dist_pt->built() &&
+          !fits_tpetra_ordinal<BelosLocalOrdinal>(
+            static_cast<unsigned long long>(rhs_dist_pt->nrow_local())))
+      {
+        local_validation_failed = true;
+        append_error("The local vector length cannot be represented by "
+                     "Tpetra's local ordinal type.");
+      }
+
+      check_collective_validation(
+        local_validation_failed, validation_error, communicator_pt);
     }
 
   } // namespace BelosHelper
@@ -418,52 +576,30 @@ namespace oomph
       // Get the communicator associated with the oomph-lib distribution.
       TpetraHelper::setup_tpetra(
         cr_matrix_pt->distribution_pt()->communicator_pt());
-      Teuchos::RCP<const Teuchos::Comm<int>> comm =
-        TpetraHelper::create_teuchos_communicator(
-          cr_matrix_pt->distribution_pt()->communicator_pt());
-
-      const Tpetra::global_size_t global_size =
-        static_cast<Tpetra::global_size_t>(cr_matrix_pt->nrow());
-
       const Teuchos::RCP<const BelosHelper::BelosMap> map =
-        Teuchos::rcp(new BelosHelper::BelosMap(
-          global_size,
-          static_cast<BelosHelper::BelosGlobalOrdinal>(0),
-          comm,
-          Tpetra::GloballyDistributed));
+        TpetraHelper::create_map(cr_matrix_pt->distribution_pt());
 
       Teuchos::RCP<BelosHelper::TpetraMatrix> tpetra_matrix_pt =
         Teuchos::rcp(new BelosHelper::TpetraMatrix(
           map, static_cast<size_t>(cr_matrix_pt->nnz())));
 
       // Copy oomph-lib's CR matrix into Tpetra storage
-      const unsigned nrow = static_cast<unsigned>(cr_matrix_pt->nrow());
+      const unsigned nrow_local =
+        cr_matrix_pt->distribution_pt()->nrow_local();
+      const unsigned first_row = cr_matrix_pt->distribution_pt()->first_row();
       const int* row_start = cr_matrix_pt->row_start();
       const int* column_index = cr_matrix_pt->column_index();
       const double* values = cr_matrix_pt->value();
-      for (unsigned i = 0; i < nrow; ++i)
+      for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
       {
-        const int row_begin = row_start[i];
-        const int row_end = row_start[i + 1];
+        const int row_begin = row_start[local_row];
+        const int row_end = row_start[local_row + 1];
         const int nentry = row_end - row_begin;
 
         Teuchos::Array<BelosHelper::BelosGlobalOrdinal> columns(nentry);
         Teuchos::Array<BelosHelper::BelosScalar> entries(nentry);
         for (int j = 0; j < nentry; ++j)
         {
-#ifdef PARANOID
-          if (column_index[row_begin + j] < 0 ||
-              static_cast<unsigned long>(column_index[row_begin + j]) >=
-                cr_matrix_pt->ncol())
-          {
-            std::ostringstream error_message;
-            error_message << "CRDoubleMatrix contains an out-of-range column "
-                          << "index " << column_index[row_begin + j] << ".";
-            throw OomphLibError(error_message.str(),
-                                OOMPH_CURRENT_FUNCTION,
-                                OOMPH_EXCEPTION_LOCATION);
-          }
-#endif
           columns[j] = static_cast<BelosHelper::BelosGlobalOrdinal>(
             column_index[row_begin + j]);
           entries[j] =
@@ -472,7 +608,7 @@ namespace oomph
 
         // Insert values
         tpetra_matrix_pt->insertGlobalValues(
-          static_cast<BelosHelper::BelosGlobalOrdinal>(i),
+          static_cast<BelosHelper::BelosGlobalOrdinal>(first_row + local_row),
           columns(),
           entries());
       }
@@ -486,10 +622,10 @@ namespace oomph
         Teuchos::rcp(new BelosHelper::BelosMultiVector(map, 1));
       Teuchos::ArrayRCP<BelosHelper::BelosScalar> rhs_values =
         tpetra_rhs_pt->getDataNonConst(0);
-      for (unsigned i = 0; i < nrow; ++i)
+      for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
       {
-        rhs_values[i] =
-          static_cast<BelosHelper::BelosScalar>(rhs.values_pt()[i]);
+        rhs_values[local_row] = static_cast<BelosHelper::BelosScalar>(
+          rhs.values_pt()[local_row]);
       }
 
       // Time transfer to Tpetra format
@@ -536,17 +672,23 @@ namespace oomph
       BelosHelper::SolverManager solver(problem_pt, parameters_pt);
       const Belos::ReturnType return_type = solver.solve();
       const int number_of_iterations = solver.getNumIters();
-      Iterations = number_of_iterations < 0 ?
-                     0 :
-                     static_cast<unsigned>(number_of_iterations);
+      if (number_of_iterations < 0)
+      {
+        Iterations = 0;
+      }
+      else
+      {
+        Iterations = static_cast<unsigned>(number_of_iterations);
+      }
 
 
       // Copy solution back into oomph-lib storage
       Teuchos::ArrayRCP<const BelosHelper::BelosScalar> solution_values =
         tpetra_solution_pt->getData(0);
-      for (unsigned i = 0; i < nrow; ++i)
+      for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
       {
-        result.values_pt()[i] = static_cast<double>(solution_values[i]);
+        result.values_pt()[local_row] =
+          static_cast<double>(solution_values[local_row]);
       }
 
       // Interesting: Belos has loss of accuracy indicator!
@@ -569,8 +711,14 @@ namespace oomph
       Teuchos::Array<double> rhs_norm(1);
       residual_pt->norm2(residual_norm());
       tpetra_rhs_pt->norm2(rhs_norm());
-      Achieved_residual =
-        rhs_norm[0] == 0.0 ? residual_norm[0] : residual_norm[0] / rhs_norm[0];
+      if (rhs_norm[0] == 0.0)
+      {
+        Achieved_residual = residual_norm[0];
+      }
+      else
+      {
+        Achieved_residual = residual_norm[0] / rhs_norm[0];
+      }
 
       std::string achieved_residual_qualifier = " relative ";
       if (rhs_norm[0] == 0.0)

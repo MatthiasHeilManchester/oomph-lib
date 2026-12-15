@@ -32,9 +32,8 @@
 namespace oomph
 {
   //===========================================================================
-  // hierher tmp comment: serial, unpreconditioned and GMRES will soon disappear
-  /// Serial, unpreconditioned GMRES solver using the Trilinos Tpetra and
-  /// Belos packages.
+  /// Unpreconditioned GMRES solver using the Trilinos Tpetra and Belos
+  /// packages.
   //===========================================================================
   class TrilinosBelosSolver : public IterativeLinearSolver
   {

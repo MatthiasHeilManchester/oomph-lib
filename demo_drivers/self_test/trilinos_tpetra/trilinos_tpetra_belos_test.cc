@@ -1,0 +1,545 @@
+// LIC// ====================================================================
+// LIC// This file forms part of oomph-lib, the object-oriented,
+// LIC// multi-physics finite-element library, available
+// LIC// at http://www.oomph-lib.org.
+// LIC//
+// LIC// Copyright (C) 2006-2026 Matthias Heil and Andrew Hazel
+// LIC//
+// LIC// This library is free software; you can redistribute it and/or
+// LIC// modify it under the terms of the GNU Lesser General Public
+// LIC// License as published by the Free Software Foundation; either
+// LIC// version 2.1 of the License, or (at your option) any later version.
+// LIC//
+// LIC// This library is distributed in the hope that it will be useful,
+// LIC// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+// LIC// Lesser General Public License for more details.
+// LIC//
+// LIC// You should have received a copy of the GNU Lesser General Public
+// LIC// License along with this library; if not, write to the Free Software
+// LIC// Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA
+// LIC// 02110-1301  USA.
+// LIC//
+// LIC// The authors may be contacted at oomph-lib@maths.man.ac.uk.
+// LIC//
+// LIC//====================================================================
+
+#ifdef OOMPH_HAS_MPI
+#include "mpi.h"
+#endif
+
+#include <cmath>
+#include <iostream>
+#include <sstream>
+#include <string>
+
+#include "generic.h"
+
+using namespace oomph;
+
+
+//=======================================================================
+/// Report the result of a test collectively.
+///
+/// Each process performs the part of the test that belongs to its local
+/// portion of the distributed data. It is important that every process
+/// subsequently enters this function, including a process on which the
+/// local check has failed, because the MPI reduction below is collective.
+/// The reduction therefore determines whether any process has reported a
+/// failure. A diagnostic is printed only by processes that failed their
+/// local check; the return value is nevertheless the same on every process.
+///
+/// This helper is used to ensure that a locally detected error does not
+/// result in different processes continuing with different test cases.
+//=======================================================================
+bool collective_test_result(const bool& local_result,
+                            const OomphCommunicator* communicator_pt,
+                            const std::string& test_name)
+{
+  int local_failure = 0;
+  if (!local_result)
+  {
+    local_failure = 1;
+  }
+  int global_failure = local_failure;
+
+#ifdef OOMPH_HAS_MPI
+  if (!communicator_pt->serial_communicator())
+  {
+    MPI_Allreduce(&local_failure,
+                  &global_failure,
+                  1,
+                  MPI_INT,
+                  MPI_MAX,
+                  communicator_pt->mpi_comm());
+  }
+#endif
+
+  if (global_failure != 0)
+  {
+    if (!local_result)
+    {
+      oomph_info << "Failed distributed Belos test: " << test_name
+                 << " on rank " << communicator_pt->my_rank() << std::endl;
+    }
+    return false;
+  }
+  return true;
+}
+
+
+//=======================================================================
+/// Enumerate the row layouts exercised by the distributed solve test.
+///
+/// All layouts describe contiguous ownership of global matrix rows. The
+/// first three layouts deliberately give one process no rows. The
+/// Even_blocks layout gives every process two rows, whereas the
+/// Uneven_blocks layout gives different non-zero numbers of rows to
+/// different processes. Together they test both the usual
+/// uneven-distribution case and the zero-row cases that are especially
+/// important for distributed Tpetra maps.
+//=======================================================================
+enum RowLayout
+{
+  Leading_empty_block,
+  Interior_empty_block,
+  Trailing_empty_block,
+  Even_blocks,
+  Uneven_blocks
+};
+
+
+//=======================================================================
+/// Construct one of the test row distributions for the current communicator.
+///
+/// The function returns the global index of the first row owned by this
+/// process, the number of rows owned locally, and the total number of rows
+/// owned by all processes. For a parallel run, the first-row offsets are
+/// obtained with MPI_Exscan and the global row count is obtained with
+/// MPI_Allreduce. This is the same contiguous ownership convention that is
+/// subsequently passed to LinearAlgebraDistribution and, through the
+/// solver, to Tpetra.
+///
+/// The Even_blocks layout assigns two rows to every process. The
+/// Uneven_blocks layout assigns one row to process zero, three rows to
+/// process one, and two rows to each remaining process. The remaining
+/// layouts assign two rows to each process except for one selected process,
+/// which owns no rows. Consequently, the test includes leading, interior
+/// and trailing zero-row processes when enough MPI processes are available.
+//=======================================================================
+void build_layout(const RowLayout& layout,
+                  const OomphCommunicator* communicator_pt,
+                  unsigned& first_row,
+                  unsigned& local_row_count,
+                  unsigned& global_row_count)
+{
+  const unsigned my_rank =
+    static_cast<unsigned>(communicator_pt->my_rank());
+  const unsigned nproc =
+    static_cast<unsigned>(communicator_pt->nproc());
+
+  if (nproc == 1)
+  {
+    first_row = 0;
+    local_row_count = 6;
+    global_row_count = 6;
+    return;
+  }
+
+  local_row_count = 2;
+  if (layout == Leading_empty_block && my_rank == 0)
+  {
+    local_row_count = 0;
+  }
+  else if (layout == Interior_empty_block && my_rank == nproc / 2)
+  {
+    local_row_count = 0;
+  }
+  else if (layout == Trailing_empty_block && my_rank == nproc - 1)
+  {
+    local_row_count = 0;
+  }
+  else if (layout == Uneven_blocks)
+  {
+    if (my_rank == 0)
+    {
+      local_row_count = 1;
+    }
+    else if (my_rank == 1)
+    {
+      local_row_count = 3;
+    }
+  }
+
+#ifdef OOMPH_HAS_MPI
+  if (!communicator_pt->serial_communicator())
+  {
+    MPI_Exscan(&local_row_count,
+               &first_row,
+               1,
+               MPI_UNSIGNED,
+               MPI_SUM,
+               communicator_pt->mpi_comm());
+    if (my_rank == 0)
+    {
+      first_row = 0;
+    }
+    MPI_Allreduce(&local_row_count,
+                  &global_row_count,
+                  1,
+                  MPI_UNSIGNED,
+                  MPI_SUM,
+                  communicator_pt->mpi_comm());
+    return;
+  }
+#endif
+
+  first_row = 0;
+  global_row_count = local_row_count;
+}
+
+
+//=======================================================================
+/// Build the distributed matrix and right-hand side used by the test.
+///
+/// The matrix is the global tridiagonal matrix with diagonal entries equal
+/// to four and neighbouring off-diagonal entries equal to minus one. The
+/// column indices stored in CRDoubleMatrix are global equation numbers,
+/// rather than indices relative to the local row block. Thus rows at a
+/// process boundary contain an off-process column reference, which tests
+/// the transfer of remote couplings into Tpetra.
+///
+/// The right-hand side is formed by applying this matrix to the known
+/// global solution x_i = i+1. A successful solve must therefore reproduce
+/// that value on every locally owning process.
+///
+/// When invalid_column is true, the first local row is instead given a
+/// column index equal to the global row count. This is one past the largest
+/// valid global column index and is used to verify that the solver rejects
+/// invalid matrix input before entering Tpetra's collective assembly.
+//=======================================================================
+void build_matrix(const LinearAlgebraDistribution* distribution_pt,
+                  const unsigned& global_row_count,
+                  const bool& invalid_column,
+                  CRDoubleMatrix& matrix,
+                  DoubleVector& rhs)
+{
+  const unsigned nrow_local = distribution_pt->nrow_local();
+  const unsigned first_row = distribution_pt->first_row();
+
+  Vector<double> values;
+  Vector<int> column_index;
+  Vector<int> row_start(nrow_local + 1);
+  row_start[0] = 0;
+
+  for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
+  {
+    const unsigned global_row = first_row + local_row;
+    if (invalid_column && local_row == 0)
+    {
+      column_index.push_back(static_cast<int>(global_row_count));
+      values.push_back(1.0);
+    }
+    else
+    {
+      if (global_row > 0)
+      {
+        column_index.push_back(static_cast<int>(global_row - 1));
+        values.push_back(-1.0);
+      }
+
+      column_index.push_back(static_cast<int>(global_row));
+      values.push_back(4.0);
+
+      if (global_row + 1 < global_row_count)
+      {
+        column_index.push_back(static_cast<int>(global_row + 1));
+        values.push_back(-1.0);
+      }
+    }
+    row_start[local_row + 1] = static_cast<int>(values.size());
+  }
+
+  matrix.build(distribution_pt,
+               global_row_count,
+               values,
+               column_index,
+               row_start);
+
+  rhs.build(distribution_pt, 0.0);
+  for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
+  {
+    const unsigned global_row = first_row + local_row;
+    double rhs_value = 4.0 * static_cast<double>(global_row + 1);
+    if (global_row > 0)
+    {
+      rhs_value -= static_cast<double>(global_row);
+    }
+    if (global_row + 1 < global_row_count)
+    {
+      rhs_value -= static_cast<double>(global_row + 2);
+    }
+    rhs.values_pt()[local_row] = rhs_value;
+  }
+}
+
+
+//=======================================================================
+/// Solve one valid distributed system and verify the result on each owner.
+///
+/// The test checks three independent aspects of the successful solve:
+///
+/// - Belos reports convergence.
+/// - The residual reported by the oomph-lib solver is sufficiently small.
+/// - Every locally stored solution value agrees with the known global
+///   solution x_i = i+1, using the local-to-global row offset to identify
+///   the expected value.
+///
+/// The final check is deliberately performed on every owning process. It
+/// therefore verifies not only the global Krylov solve but also the
+/// transfer of the locally owned entries from Tpetra back into the
+/// oomph-lib DoubleVector.
+//=======================================================================
+bool test_valid_layout(const RowLayout& layout,
+                       const OomphCommunicator* communicator_pt,
+                       const std::string& test_name)
+{
+  unsigned first_row = 0;
+  unsigned local_row_count = 0;
+  unsigned global_row_count = 0;
+  build_layout(layout,
+               communicator_pt,
+               first_row,
+               local_row_count,
+               global_row_count);
+
+  LinearAlgebraDistribution distribution(
+    communicator_pt, first_row, local_row_count, global_row_count);
+  CRDoubleMatrix matrix;
+  DoubleVector rhs;
+  build_matrix(&distribution, global_row_count, false, matrix, rhs);
+  DoubleVector result;
+  TrilinosBelosSolver solver;
+  solver.tolerance() = 1.0e-12;
+  solver.max_iter() = 20;
+
+  bool local_result = true;
+  try
+  {
+    solver.solve(&matrix, rhs, result);
+    if (!solver.converged() || solver.achieved_residual() > 1.0e-10)
+    {
+      local_result = false;
+    }
+    for (unsigned local_row = 0; local_row < local_row_count; ++local_row)
+    {
+      const unsigned global_row = first_row + local_row;
+      const double error =
+        std::fabs(result.values_pt()[local_row] -
+                  static_cast<double>(global_row + 1));
+      if (error > 1.0e-9)
+      {
+        local_result = false;
+      }
+    }
+  }
+  catch (const std::exception& error)
+  {
+    local_result = false;
+    oomph_info << "Unexpected distributed Belos exception: " << error.what()
+               << std::endl;
+  }
+
+  return collective_test_result(local_result, communicator_pt, test_name);
+}
+
+
+//=======================================================================
+/// Check collective rejection of an invalid global matrix column.
+///
+/// The matrix is built with one column index equal to the global number of
+/// rows. Since valid global column indices range from zero to one less than
+/// that number, the inserted index is invalid. The test expects every
+/// process to receive an OomphLibError from the solver. It then uses an MPI
+/// reduction to verify that every process observed the expected rejection,
+/// rather than allowing a rank that did not detect the error to proceed
+/// into Tpetra assembly.
+//=======================================================================
+bool test_invalid_column(const OomphCommunicator* communicator_pt)
+{
+  unsigned first_row = 0;
+  unsigned local_row_count = 0;
+  unsigned global_row_count = 0;
+  build_layout(Uneven_blocks,
+               communicator_pt,
+               first_row,
+               local_row_count,
+               global_row_count);
+
+  LinearAlgebraDistribution distribution(
+    communicator_pt, first_row, local_row_count, global_row_count);
+  CRDoubleMatrix matrix;
+  DoubleVector rhs;
+  build_matrix(&distribution, global_row_count, true, matrix, rhs);
+  DoubleVector result;
+  TrilinosBelosSolver solver;
+
+  bool local_result = false;
+  try
+  {
+    solver.solve(&matrix, rhs, result);
+  }
+  catch (const OomphLibError&)
+  {
+    local_result = true;
+  }
+  return collective_test_result(
+    local_result, communicator_pt, "collective invalid-column rejection");
+}
+
+
+//=======================================================================
+/// Check collective rejection of mismatched matrix and vector distributions.
+///
+/// The matrix uses the uneven row layout while the right-hand side uses the
+/// even row layout. Both layouts contain the same global number of
+/// equations, but they assign different local row ranges to at least one
+/// process. The solver must reject this mismatch before constructing
+/// incompatible Tpetra maps. As for the invalid-column test, every process
+/// must observe the expected OomphLibError and the result is checked
+/// collectively.
+//=======================================================================
+bool test_mismatched_distribution(
+  const OomphCommunicator* communicator_pt)
+{
+  unsigned matrix_first_row = 0;
+  unsigned matrix_local_row_count = 0;
+  unsigned matrix_global_row_count = 0;
+  build_layout(Uneven_blocks,
+               communicator_pt,
+               matrix_first_row,
+               matrix_local_row_count,
+               matrix_global_row_count);
+  LinearAlgebraDistribution matrix_distribution(
+    communicator_pt,
+    matrix_first_row,
+    matrix_local_row_count,
+    matrix_global_row_count);
+
+  unsigned rhs_first_row = 0;
+  unsigned rhs_local_row_count = 0;
+  unsigned rhs_global_row_count = 0;
+  build_layout(Even_blocks,
+               communicator_pt,
+               rhs_first_row,
+               rhs_local_row_count,
+               rhs_global_row_count);
+  LinearAlgebraDistribution rhs_distribution(communicator_pt,
+                                             rhs_first_row,
+                                             rhs_local_row_count,
+                                             rhs_global_row_count);
+
+  CRDoubleMatrix matrix;
+  DoubleVector unused_rhs;
+  build_matrix(&matrix_distribution,
+               matrix_global_row_count,
+               false,
+               matrix,
+               unused_rhs);
+
+  DoubleVector rhs;
+  rhs.build(&rhs_distribution, 0.0);
+  DoubleVector result;
+  TrilinosBelosSolver solver;
+
+  bool local_result = false;
+  try
+  {
+    solver.solve(&matrix, rhs, result);
+  }
+  catch (const OomphLibError&)
+  {
+    local_result = true;
+  }
+
+  return collective_test_result(
+    local_result, communicator_pt, "collective distribution rejection");
+}
+
+
+//===start_of_main========================================================
+/// Test distributed, unpreconditioned Tpetra/Belos GMRES.
+///
+/// The test is run with one, two, three and four MPI processes by the
+/// accompanying validation script. With one process it checks the uneven
+/// layout in its serial form. With multiple processes it additionally
+/// checks leading and trailing zero-row ranks, and with at least three
+/// processes it checks an interior zero-row rank.
+///
+/// After the successful solves, the test checks collective rejection of an
+/// invalid global matrix column and of a matrix/right-hand-side distribution
+/// mismatch. These negative tests are included because an exception detected
+/// on only one process must not allow the remaining processes to enter a
+/// later Tpetra collective independently.
+//===start_of_main========================================================
+int main(int argc, char* argv[])
+{
+  MPI_Helpers::init(argc, argv, true);
+  const OomphCommunicator* communicator_pt = MPI_Helpers::communicator_pt();
+  LinearAlgebraDistribution::Suppress_warning_about_zero_row_distribution =
+    true;
+
+#ifdef OOMPH_HAS_MPI
+  MPIOutputModifier* output_mod_pt =
+    dynamic_cast<MPIOutputModifier*>(oomph_info.output_modifier_pt());
+  output_mod_pt->restrict_output_to_single_processor();
+#endif
+
+  bool test_passed = true;
+  try
+  {
+    test_passed = test_valid_layout(
+      Uneven_blocks, communicator_pt, "uneven distributed solve");
+
+    if (test_passed && communicator_pt->nproc() >= 2)
+    {
+      test_passed = test_valid_layout(
+        Leading_empty_block, communicator_pt, "leading zero-row solve");
+    }
+    if (test_passed && communicator_pt->nproc() >= 2)
+    {
+      test_passed = test_valid_layout(
+        Trailing_empty_block, communicator_pt, "trailing zero-row solve");
+    }
+    if (test_passed && communicator_pt->nproc() >= 3)
+    {
+      test_passed = test_valid_layout(
+        Interior_empty_block, communicator_pt, "interior zero-row solve");
+    }
+    if (test_passed)
+    {
+      test_passed = test_invalid_column(communicator_pt);
+    }
+    if (test_passed && communicator_pt->nproc() >= 2)
+    {
+      test_passed = test_mismatched_distribution(communicator_pt);
+    }
+  }
+  catch (const std::exception& error)
+  {
+    oomph_info << "Distributed Belos test exception: " << error.what()
+               << std::endl;
+    test_passed = false;
+  }
+
+  if (!test_passed)
+  {
+    oomph_info << "Test for distributed belos gmres failed" << std::endl;
+    MPI_Helpers::finalize();
+    return 1;
+  }
+
+  oomph_info << "Test for distributed belos gmres passed" << std::endl;
+  MPI_Helpers::finalize();
+  return 0;
+}
