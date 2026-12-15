@@ -90,10 +90,9 @@ namespace oomph
 
     /// Check a local validation result on all MPI processes before any
     /// subsequent collective operation is entered.
-    void check_collective_validation(
-      const bool& local_validation_failed,
-      const std::string& local_error,
-      const OomphCommunicator* communicator_pt)
+    void check_collective_validation(const bool& local_validation_failed,
+                                     const std::string& local_error,
+                                     const OomphCommunicator* communicator_pt)
     {
       int local_failure = 0;
       if (local_validation_failed)
@@ -133,9 +132,8 @@ namespace oomph
     template<class Ordinal>
     bool fits_tpetra_ordinal(const unsigned long long& value)
     {
-      return value <=
-             static_cast<unsigned long long>(
-               std::numeric_limits<Ordinal>::max());
+      return value <= static_cast<unsigned long long>(
+                        std::numeric_limits<Ordinal>::max());
     }
 
 
@@ -164,8 +162,8 @@ namespace oomph
 
       bool local_validation_failed = false;
       std::string validation_error;
-      const auto append_error = [&validation_error](
-                                  const std::string& error) {
+      const auto append_error = [&validation_error](const std::string& error)
+      {
         if (validation_error.empty())
         {
           validation_error = error;
@@ -238,8 +236,7 @@ namespace oomph
         local_validation_failed = true;
         append_error("The RHS has no associated communicator.");
       }
-      else if (matrix_dist_pt != 0 &&
-               matrix_dist_pt->communicator_pt() != 0 &&
+      else if (matrix_dist_pt != 0 && matrix_dist_pt->communicator_pt() != 0 &&
                *matrix_dist_pt->communicator_pt() !=
                  *rhs_dist_pt->communicator_pt())
       {
@@ -263,8 +260,7 @@ namespace oomph
         local_validation_failed = true;
         append_error("The result has no associated communicator.");
       }
-      else if (matrix_dist_pt != 0 &&
-               matrix_dist_pt->communicator_pt() != 0 &&
+      else if (matrix_dist_pt != 0 && matrix_dist_pt->communicator_pt() != 0 &&
                *matrix_dist_pt->communicator_pt() !=
                  *result_dist_pt->communicator_pt())
       {
@@ -274,9 +270,8 @@ namespace oomph
       }
 
       // Matrix and vectors have to have the same distributions.
-      if (matrix_dist_pt != 0 && rhs_dist_pt != 0 &&
-          matrix_dist_pt->built() && rhs_dist_pt->built() &&
-          *matrix_dist_pt != *rhs_dist_pt)
+      if (matrix_dist_pt != 0 && rhs_dist_pt != 0 && matrix_dist_pt->built() &&
+          rhs_dist_pt->built() && *matrix_dist_pt != *rhs_dist_pt)
       {
         local_validation_failed = true;
         append_error("The matrix and RHS distributions must agree in "
@@ -292,8 +287,8 @@ namespace oomph
       }
 
       if (result.nrow() != rhs.nrow() ||
-          (result_dist_pt != 0 && rhs_dist_pt != 0 &&
-           result_dist_pt->built() && rhs_dist_pt->built() &&
+          (result_dist_pt != 0 && rhs_dist_pt != 0 && result_dist_pt->built() &&
+           rhs_dist_pt->built() &&
            result_dist_pt->nrow_local() != rhs_dist_pt->nrow_local()))
       {
         local_validation_failed = true;
@@ -303,8 +298,7 @@ namespace oomph
 
       // Validate local CSR structure and matrix columns before Tpetra
       // collectives are entered.
-      if (matrix_pt->built() && matrix_dist_pt != 0 &&
-          matrix_dist_pt->built())
+      if (matrix_pt->built() && matrix_dist_pt != 0 && matrix_dist_pt->built())
       {
         const unsigned nrow_local = matrix_dist_pt->nrow_local();
         const unsigned ncol = matrix_pt->ncol();
@@ -328,9 +322,8 @@ namespace oomph
           for (int entry = row_begin; entry < row_end; ++entry)
           {
             const int column = column_index[entry];
-            if (column < 0 ||
-                static_cast<unsigned long long>(column) >=
-                  static_cast<unsigned long long>(ncol))
+            if (column < 0 || static_cast<unsigned long long>(column) >=
+                                static_cast<unsigned long long>(ncol))
             {
               local_validation_failed = true;
               std::ostringstream error_message;
@@ -584,8 +577,7 @@ namespace oomph
           map, static_cast<size_t>(cr_matrix_pt->nnz())));
 
       // Copy oomph-lib's CR matrix into Tpetra storage
-      const unsigned nrow_local =
-        cr_matrix_pt->distribution_pt()->nrow_local();
+      const unsigned nrow_local = cr_matrix_pt->distribution_pt()->nrow_local();
       const unsigned first_row = cr_matrix_pt->distribution_pt()->first_row();
       const int* row_start = cr_matrix_pt->row_start();
       const int* column_index = cr_matrix_pt->column_index();
@@ -624,8 +616,8 @@ namespace oomph
         tpetra_rhs_pt->getDataNonConst(0);
       for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
       {
-        rhs_values[local_row] = static_cast<BelosHelper::BelosScalar>(
-          rhs.values_pt()[local_row]);
+        rhs_values[local_row] =
+          static_cast<BelosHelper::BelosScalar>(rhs.values_pt()[local_row]);
       }
 
       // Time transfer to Tpetra format
