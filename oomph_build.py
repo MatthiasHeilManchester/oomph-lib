@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-OOMPH_MINIMUM_CMAKE_VERSION = (3, 24, 0)
+OOMPH_MINIMUM_CMAKE_VERSION = (4, 5, 1)
 
 
 # ANSI escape sequences for bold green text
