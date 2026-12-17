@@ -51,40 +51,44 @@ using namespace oomph;
 ///
 /// This helper is used to ensure that a locally detected error does not
 /// result in different processes continuing with different test cases.
+///
+/// Returns true for success false for failure.
 //=======================================================================
 bool collective_test_result(const bool& local_result,
                             const OomphCommunicator* communicator_pt,
                             const std::string& test_name)
 {
-  int local_failure = 0;
-  if (!local_result)
-  {
-    local_failure = 1;
-  }
-  int global_failure = local_failure;
 
-#ifdef OOMPH_HAS_MPI
-  if (!communicator_pt->serial_communicator())
+ // Translate into ints for mpi
+ int local_failure = 0;
+ if (!local_result)
   {
-    MPI_Allreduce(&local_failure,
-                  &global_failure,
-                  1,
-                  MPI_INT,
-                  MPI_MAX,
-                  communicator_pt->mpi_comm());
+   local_failure = 1;
+  }
+ int global_failure = local_failure;
+ 
+#ifdef OOMPH_HAS_MPI
+ if (!communicator_pt->serial_communicator())
+  {
+   MPI_Allreduce(&local_failure,
+                 &global_failure,
+                 1,
+                 MPI_INT,
+                 MPI_MAX,
+                 communicator_pt->mpi_comm());
   }
 #endif
-
-  if (global_failure != 0)
+ 
+ if (global_failure != 0)
   {
-    if (!local_result)
+   if (!local_result)
     {
-      oomph_info << "Failed distributed Belos test: " << test_name
-                 << " on rank " << communicator_pt->my_rank() << std::endl;
+     oomph_info << "Failed distributed Belos test: " << test_name
+                << " on rank " << communicator_pt->my_rank() << std::endl;
     }
-    return false;
+   return false;
   }
-  return true;
+ return true;
 }
 
 
@@ -101,11 +105,11 @@ bool collective_test_result(const bool& local_result,
 //=======================================================================
 enum RowLayout
 {
-  Leading_empty_block,
-  Interior_empty_block,
-  Trailing_empty_block,
-  Even_blocks,
-  Uneven_blocks
+ Leading_empty_block,
+ Interior_empty_block,
+ Trailing_empty_block,
+ Even_blocks,
+ Uneven_blocks
 };
 
 
@@ -133,69 +137,69 @@ void build_layout(const RowLayout& layout,
                   unsigned& local_row_count,
                   unsigned& global_row_count)
 {
-  const unsigned my_rank =
-    static_cast<unsigned>(communicator_pt->my_rank());
-  const unsigned nproc =
-    static_cast<unsigned>(communicator_pt->nproc());
+ const unsigned my_rank =
+  static_cast<unsigned>(communicator_pt->my_rank());
+ const unsigned nproc =
+  static_cast<unsigned>(communicator_pt->nproc());
 
-  if (nproc == 1)
+ if (nproc == 1)
   {
-    first_row = 0;
-    local_row_count = 6;
-    global_row_count = 6;
-    return;
+   first_row = 0;
+   local_row_count = 6;
+   global_row_count = 6;
+   return;
   }
 
-  local_row_count = 2;
-  if (layout == Leading_empty_block && my_rank == 0)
+ local_row_count = 2;
+ if (layout == Leading_empty_block && my_rank == 0)
   {
-    local_row_count = 0;
+   local_row_count = 0;
   }
-  else if (layout == Interior_empty_block && my_rank == nproc / 2)
+ else if (layout == Interior_empty_block && my_rank == nproc / 2)
   {
-    local_row_count = 0;
+   local_row_count = 0;
   }
-  else if (layout == Trailing_empty_block && my_rank == nproc - 1)
+ else if (layout == Trailing_empty_block && my_rank == nproc - 1)
   {
-    local_row_count = 0;
+   local_row_count = 0;
   }
-  else if (layout == Uneven_blocks)
+ else if (layout == Uneven_blocks)
   {
-    if (my_rank == 0)
+   if (my_rank == 0)
     {
-      local_row_count = 1;
+     local_row_count = 1;
     }
-    else if (my_rank == 1)
+   else if (my_rank == 1)
     {
-      local_row_count = 3;
+     local_row_count = 3;
     }
   }
 
 #ifdef OOMPH_HAS_MPI
-  if (!communicator_pt->serial_communicator())
+ if (!communicator_pt->serial_communicator())
   {
-    MPI_Exscan(&local_row_count,
-               &first_row,
-               1,
-               MPI_UNSIGNED,
-               MPI_SUM,
-               communicator_pt->mpi_comm());
-    if (my_rank == 0)
+   MPI_Exscan(&local_row_count,
+              &first_row,
+              1,
+              MPI_UNSIGNED,
+              MPI_SUM,
+              communicator_pt->mpi_comm());
+   if (my_rank == 0)
     {
-      first_row = 0;
+     first_row = 0;
     }
-    MPI_Allreduce(&local_row_count,
-                  &global_row_count,
-                  1,
-                  MPI_UNSIGNED,
-                  MPI_SUM,
-                  communicator_pt->mpi_comm());
-    return;
+   MPI_Allreduce(&local_row_count,
+                 &global_row_count,
+                 1,
+                 MPI_UNSIGNED,
+                 MPI_SUM,
+                 communicator_pt->mpi_comm());
+   return;
   }
 #endif
 
-  first_row = 0;
-  global_row_count = local_row_count;
+ first_row = 0;
+ global_row_count = local_row_count;
 }
 
 
@@ -224,62 +228,65 @@ void build_matrix(const LinearAlgebraDistribution* distribution_pt,
                   CRDoubleMatrix& matrix,
                   DoubleVector& rhs)
 {
-  const unsigned nrow_local = distribution_pt->nrow_local();
-  const unsigned first_row = distribution_pt->first_row();
+ const unsigned nrow_local = distribution_pt->nrow_local();
+ const unsigned first_row = distribution_pt->first_row();
 
-  Vector<double> values;
-  Vector<int> column_index;
-  Vector<int> row_start(nrow_local + 1);
-  row_start[0] = 0;
+ Vector<double> values;
+ Vector<int> column_index;
+ Vector<int> row_start(nrow_local + 1);
+ row_start[0] = 0;
 
-  for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
+ for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
   {
-    const unsigned global_row = first_row + local_row;
-    if (invalid_column && local_row == 0)
+   const unsigned global_row = first_row + local_row;
+   if (invalid_column && local_row == 0)
     {
-      column_index.push_back(static_cast<int>(global_row_count));
-      values.push_back(1.0);
+     column_index.push_back(static_cast<int>(global_row_count));
+     values.push_back(1.0);
     }
-    else
+   else
     {
-      if (global_row > 0)
+     if (global_row > 0)
       {
-        column_index.push_back(static_cast<int>(global_row - 1));
-        values.push_back(-1.0);
+       column_index.push_back(static_cast<int>(global_row - 1));
+       values.push_back(-1.0);
       }
 
-      column_index.push_back(static_cast<int>(global_row));
-      values.push_back(4.0);
+     column_index.push_back(static_cast<int>(global_row));
+     values.push_back(4.0);
 
-      if (global_row + 1 < global_row_count)
+     if (global_row + 1 < global_row_count)
       {
-        column_index.push_back(static_cast<int>(global_row + 1));
-        values.push_back(-1.0);
+       column_index.push_back(static_cast<int>(global_row + 1));
+       values.push_back(-1.0);
       }
     }
-    row_start[local_row + 1] = static_cast<int>(values.size());
+   row_start[local_row + 1] = static_cast<int>(values.size());
   }
 
-  matrix.build(distribution_pt,
-               global_row_count,
-               values,
-               column_index,
-               row_start);
 
-  rhs.build(distribution_pt, 0.0);
-  for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
+ // Build the CRDoubleMatrix from the compressed information
+ matrix.build(distribution_pt,
+              global_row_count,
+              values,
+              column_index,
+              row_start);
+
+ // Build (distributed) rhs and populate it with local values
+ rhs.build(distribution_pt, 0.0);
+ for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
   {
-    const unsigned global_row = first_row + local_row;
-    double rhs_value = 4.0 * static_cast<double>(global_row + 1);
-    if (global_row > 0)
+   const unsigned global_row = first_row + local_row;
+   double rhs_value = 4.0 * static_cast<double>(global_row + 1);
+   if (global_row > 0)
     {
-      rhs_value -= static_cast<double>(global_row);
+     rhs_value -= static_cast<double>(global_row);
     }
-    if (global_row + 1 < global_row_count)
+   if (global_row + 1 < global_row_count)
     {
-      rhs_value -= static_cast<double>(global_row + 2);
+     rhs_value -= static_cast<double>(global_row + 2);
     }
-    rhs.values_pt()[local_row] = rhs_value;
+   rhs.values_pt()[local_row] = rhs_value;
   }
 }
 
@@ -299,58 +306,70 @@ void build_matrix(const LinearAlgebraDistribution* distribution_pt,
 /// therefore verifies not only the global Krylov solve but also the
 /// transfer of the locally owned entries from Tpetra back into the
 /// oomph-lib DoubleVector.
+///
+/// Returns true for passed test; false for failure.
 //=======================================================================
-bool test_valid_layout(const RowLayout& layout,
-                       const OomphCommunicator* communicator_pt,
-                       const std::string& test_name)
+bool test_solver_for_valid_layout(const RowLayout& layout,
+                                  const OomphCommunicator* communicator_pt,
+                                  const std::string& test_name)
 {
-  unsigned first_row = 0;
-  unsigned local_row_count = 0;
-  unsigned global_row_count = 0;
-  build_layout(layout,
-               communicator_pt,
-               first_row,
-               local_row_count,
-               global_row_count);
+ unsigned first_row = 0;
+ unsigned local_row_count = 0;
+ unsigned global_row_count = 0;
+ build_layout(layout,
+              communicator_pt,
+              first_row,
+              local_row_count,
+              global_row_count);
 
-  LinearAlgebraDistribution distribution(
-    communicator_pt, first_row, local_row_count, global_row_count);
-  CRDoubleMatrix matrix;
-  DoubleVector rhs;
-  build_matrix(&distribution, global_row_count, false, matrix, rhs);
-  DoubleVector result;
-  TrilinosBelosSolver solver;
-  solver.tolerance() = 1.0e-12;
-  solver.max_iter() = 20;
+ // Create distribution from the layout just produced
+ LinearAlgebraDistribution distribution(
+  communicator_pt, first_row, local_row_count, global_row_count);
 
-  bool local_result = true;
-  try
+ // Setup matrix and rhs
+ CRDoubleMatrix matrix;
+ DoubleVector rhs;
+ build_matrix(&distribution, global_row_count, false, matrix, rhs);
+
+ // Get ready to solve
+ DoubleVector result;
+ TrilinosBelosSolver solver;
+ solver.tolerance() = 1.0e-12;
+ solver.max_iter() = 20;
+
+ // This solve is supposed to work, so it shouldn't throw!
+ bool local_success = true;
+ try
   {
-    solver.solve(&matrix, rhs, result);
-    if (!solver.converged() || solver.achieved_residual() > 1.0e-10)
+   solver.solve(&matrix, rhs, result);
+   if (!solver.converged() || solver.achieved_residual() > 1.0e-10)
     {
-      local_result = false;
+     local_success = false;
     }
-    for (unsigned local_row = 0; local_row < local_row_count; ++local_row)
+   // Was the solve sufficiently accurate?
+   for (unsigned local_row = 0; local_row < local_row_count; ++local_row)
     {
-      const unsigned global_row = first_row + local_row;
-      const double error =
-        std::fabs(result.values_pt()[local_row] -
-                  static_cast<double>(global_row + 1));
-      if (error > 1.0e-9)
+     const unsigned global_row = first_row + local_row;
+     const double error =
+      std::fabs(result.values_pt()[local_row] -
+                static_cast<double>(global_row + 1));
+     if (error > 1.0e-9)
       {
-        local_result = false;
+       local_success = false;
       }
     }
   }
-  catch (const std::exception& error)
+ // If there's something to catch, we've failed miserably even though
+ // we shouldn't have.
+ catch (const std::exception& error)
   {
-    local_result = false;
-    oomph_info << "Unexpected distributed Belos exception: " << error.what()
-               << std::endl;
+   local_success = false;
+   oomph_info << "Unexpected distributed Belos exception: " << error.what()
+              << std::endl;
   }
 
-  return collective_test_result(local_result, communicator_pt, test_name);
+ // Reconcile test outcome between processors
+ return collective_test_result(local_success, communicator_pt, test_name);
 }
 
 
@@ -364,37 +383,46 @@ bool test_valid_layout(const RowLayout& layout,
 /// reduction to verify that every process observed the expected rejection,
 /// rather than allowing a rank that did not detect the error to proceed
 /// into Tpetra assembly.
+///
+/// Returns true for passed test (i.e. solve throws!); false for failure.
 //=======================================================================
 bool test_invalid_column(const OomphCommunicator* communicator_pt)
 {
-  unsigned first_row = 0;
-  unsigned local_row_count = 0;
-  unsigned global_row_count = 0;
-  build_layout(Uneven_blocks,
-               communicator_pt,
-               first_row,
-               local_row_count,
-               global_row_count);
+ unsigned first_row = 0;
+ unsigned local_row_count = 0;
+ unsigned global_row_count = 0;
+ build_layout(Uneven_blocks,
+              communicator_pt,
+              first_row,
+              local_row_count,
+              global_row_count);
 
-  LinearAlgebraDistribution distribution(
-    communicator_pt, first_row, local_row_count, global_row_count);
-  CRDoubleMatrix matrix;
-  DoubleVector rhs;
-  build_matrix(&distribution, global_row_count, true, matrix, rhs);
-  DoubleVector result;
-  TrilinosBelosSolver solver;
 
-  bool local_result = false;
-  try
+ // Create the distribution for the layout just crated
+ LinearAlgebraDistribution distribution(
+  communicator_pt, first_row, local_row_count, global_row_count);
+
+ // Setup matrix and rhs
+ CRDoubleMatrix matrix;
+ DoubleVector rhs;
+ build_matrix(&distribution, global_row_count, true, matrix, rhs);
+ DoubleVector result;
+ TrilinosBelosSolver solver;
+
+ // This solve should fail so we expect it to throw
+ bool local_success = false;
+ try
   {
-    solver.solve(&matrix, rhs, result);
+   solver.solve(&matrix, rhs, result);
   }
-  catch (const OomphLibError&)
+ catch (const OomphLibError&)
   {
-    local_result = true;
+   local_success = true;
   }
-  return collective_test_result(
-    local_result, communicator_pt, "collective invalid-column rejection");
+  
+ // Reconcile outcome between processors
+ return collective_test_result(
+  local_success, communicator_pt, "collective invalid-column rejection");
 }
 
 
@@ -408,62 +436,76 @@ bool test_invalid_column(const OomphCommunicator* communicator_pt)
 /// incompatible Tpetra maps. As for the invalid-column test, every process
 /// must observe the expected OomphLibError and the result is checked
 /// collectively.
+///
+/// Returns true for passed test (i.e. solve throws!); false for failure.
 //=======================================================================
 bool test_mismatched_distribution(
-  const OomphCommunicator* communicator_pt)
+ const OomphCommunicator* communicator_pt)
 {
-  unsigned matrix_first_row = 0;
-  unsigned matrix_local_row_count = 0;
-  unsigned matrix_global_row_count = 0;
-  build_layout(Uneven_blocks,
-               communicator_pt,
-               matrix_first_row,
-               matrix_local_row_count,
-               matrix_global_row_count);
-  LinearAlgebraDistribution matrix_distribution(
-    communicator_pt,
-    matrix_first_row,
-    matrix_local_row_count,
-    matrix_global_row_count);
+ unsigned matrix_first_row = 0;
+ unsigned matrix_local_row_count = 0;
+ unsigned matrix_global_row_count = 0;
+ build_layout(Uneven_blocks,
+              communicator_pt,
+              matrix_first_row,
+              matrix_local_row_count,
+              matrix_global_row_count);
 
-  unsigned rhs_first_row = 0;
-  unsigned rhs_local_row_count = 0;
-  unsigned rhs_global_row_count = 0;
-  build_layout(Even_blocks,
-               communicator_pt,
-               rhs_first_row,
-               rhs_local_row_count,
-               rhs_global_row_count);
-  LinearAlgebraDistribution rhs_distribution(communicator_pt,
-                                             rhs_first_row,
-                                             rhs_local_row_count,
-                                             rhs_global_row_count);
+ // Create the matrix distribution according to the uneven layout
+ LinearAlgebraDistribution matrix_distribution(
+  communicator_pt,
+  matrix_first_row,
+  matrix_local_row_count,
+  matrix_global_row_count);
 
-  CRDoubleMatrix matrix;
-  DoubleVector unused_rhs;
-  build_matrix(&matrix_distribution,
-               matrix_global_row_count,
-               false,
-               matrix,
-               unused_rhs);
+ unsigned rhs_first_row = 0;
+ unsigned rhs_local_row_count = 0;
+ unsigned rhs_global_row_count = 0;
+ build_layout(Even_blocks,
+              communicator_pt,
+              rhs_first_row,
+              rhs_local_row_count,
+              rhs_global_row_count);
 
-  DoubleVector rhs;
-  rhs.build(&rhs_distribution, 0.0);
-  DoubleVector result;
-  TrilinosBelosSolver solver;
+ // Create rhs distribution according to even layout -- the clash should
+ // be detected!
+ LinearAlgebraDistribution rhs_distribution(communicator_pt,
+                                            rhs_first_row,
+                                            rhs_local_row_count,
+                                            rhs_global_row_count);
 
-  bool local_result = false;
-  try
+ // Our build_matrix function automatically sets up a consistent rhs
+ // but we're deliberately ignoring it and using our own whose layout
+ // is inconsistent!
+ CRDoubleMatrix matrix;
+ DoubleVector unused_rhs;
+ build_matrix(&matrix_distribution,
+              matrix_global_row_count,
+              false,
+              matrix,
+              unused_rhs);
+
+ // Get ready to solve
+ DoubleVector rhs;
+ rhs.build(&rhs_distribution, 0.0);
+ DoubleVector result;
+ TrilinosBelosSolver solver;
+
+ // Note: we expect this solve to fail, so the solver should
+ // throw!
+ bool local_success = false;
+ try
   {
-    solver.solve(&matrix, rhs, result);
+   solver.solve(&matrix, rhs, result);
   }
-  catch (const OomphLibError&)
+ catch (const OomphLibError&)
   {
-    local_result = true;
+   local_success = true;
   }
 
-  return collective_test_result(
-    local_result, communicator_pt, "collective distribution rejection");
+ // Reconcile outcome between processors
+ return collective_test_result(
+  local_success, communicator_pt, "collective distribution rejection");
 }
 
 
@@ -484,62 +526,71 @@ bool test_mismatched_distribution(
 //===start_of_main========================================================
 int main(int argc, char* argv[])
 {
-  MPI_Helpers::init(argc, argv, true);
-  const OomphCommunicator* communicator_pt = MPI_Helpers::communicator_pt();
-  LinearAlgebraDistribution::Suppress_warning_about_zero_row_distribution =
-    true;
 
+ // Setup MPI
+ MPI_Helpers::init(argc, argv, true);
+ const OomphCommunicator* communicator_pt = MPI_Helpers::communicator_pt();
+ LinearAlgebraDistribution::Suppress_warning_about_zero_row_distribution =
+  true;
+
+
+ 
 #ifdef OOMPH_HAS_MPI
-  MPIOutputModifier* output_mod_pt =
-    dynamic_cast<MPIOutputModifier*>(oomph_info.output_modifier_pt());
-  output_mod_pt->restrict_output_to_single_processor();
+ // Only provide output on root processor
+ MPIOutputModifier* output_mod_pt =
+  dynamic_cast<MPIOutputModifier*>(oomph_info.output_modifier_pt());
+ output_mod_pt->restrict_output_to_single_processor();
 #endif
 
-  bool test_passed = true;
-  try
-  {
-    test_passed = test_valid_layout(
-      Uneven_blocks, communicator_pt, "uneven distributed solve");
 
-    if (test_passed && communicator_pt->nproc() >= 2)
+ // Loop over all the test:
+ bool test_passed = true;
+ try
+  {
+   test_passed = test_solver_for_valid_layout(
+    Uneven_blocks, communicator_pt, "uneven distributed solve");
+   
+   if (test_passed && communicator_pt->nproc() >= 2)
     {
-      test_passed = test_valid_layout(
-        Leading_empty_block, communicator_pt, "leading zero-row solve");
+     test_passed = test_solver_for_valid_layout(
+      Leading_empty_block, communicator_pt, "leading zero-row solve");
     }
-    if (test_passed && communicator_pt->nproc() >= 2)
+   if (test_passed && communicator_pt->nproc() >= 2)
     {
-      test_passed = test_valid_layout(
-        Trailing_empty_block, communicator_pt, "trailing zero-row solve");
+     test_passed = test_solver_for_valid_layout(
+      Trailing_empty_block, communicator_pt, "trailing zero-row solve");
     }
-    if (test_passed && communicator_pt->nproc() >= 3)
+   if (test_passed && communicator_pt->nproc() >= 3)
     {
-      test_passed = test_valid_layout(
-        Interior_empty_block, communicator_pt, "interior zero-row solve");
+     test_passed = test_solver_for_valid_layout(
+      Interior_empty_block, communicator_pt, "interior zero-row solve");
     }
-    if (test_passed)
+   if (test_passed)
     {
-      test_passed = test_invalid_column(communicator_pt);
+     test_passed = test_invalid_column(communicator_pt);
     }
-    if (test_passed && communicator_pt->nproc() >= 2)
+   if (test_passed && communicator_pt->nproc() >= 2)
     {
-      test_passed = test_mismatched_distribution(communicator_pt);
+     test_passed = test_mismatched_distribution(communicator_pt);
     }
   }
-  catch (const std::exception& error)
+ catch (const std::exception& error)
   {
-    oomph_info << "Distributed Belos test exception: " << error.what()
-               << std::endl;
-    test_passed = false;
+   oomph_info << "Distributed Belos test exception: " << error.what()
+              << std::endl;
+   test_passed = false;
   }
 
-  if (!test_passed)
+ // Tell us what you found!
+ if (!test_passed)
   {
-    oomph_info << "Test for distributed belos gmres failed" << std::endl;
-    MPI_Helpers::finalize();
-    return 1;
+   oomph_info << "Test for distributed belos gmres failed" << std::endl;
+   MPI_Helpers::finalize();
+   return 1;
   }
-
-  oomph_info << "Test for distributed belos gmres passed" << std::endl;
-  MPI_Helpers::finalize();
-  return 0;
+ 
+ oomph_info << "Test for distributed belos gmres passed" << std::endl;
+ MPI_Helpers::finalize();
+ 
+ return 0;
 }
