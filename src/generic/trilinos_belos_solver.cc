@@ -267,28 +267,32 @@ namespace oomph
     }
 
    // Result:
-   if (!result.built())
+   //
+   // An unbuilt result is valid at this point. It is an output object and
+   // will be constructed from the already validated RHS distribution below.
+   // Any result that has already been built must, however, have a valid
+   // distribution and must agree with the matrix and RHS distributions.
+   if (result.built())
     {
-     local_validation_failed = true;
-     append_error("The result vector has not been built.");
-    }
-   else if (result_dist_pt == 0 || !result_dist_pt->built())
-    {
-     local_validation_failed = true;
-     append_error("The result distribution has not been built.");
-    }
-   else if (result_dist_pt->communicator_pt() == 0)
-    {
-     local_validation_failed = true;
-     append_error("The result has no associated communicator.");
-    }
-   else if (matrix_dist_pt != 0 && matrix_dist_pt->communicator_pt() != 0 &&
-            *matrix_dist_pt->communicator_pt() !=
-            *result_dist_pt->communicator_pt())
-    {
-     local_validation_failed = true;
-     append_error("The matrix and result communicators must agree in "
-                  "TrilinosBelosSolver.");
+     if (result_dist_pt == 0 || !result_dist_pt->built())
+      {
+       local_validation_failed = true;
+       append_error("The result distribution has not been built.");
+      }
+     else if (result_dist_pt->communicator_pt() == 0)
+      {
+       local_validation_failed = true;
+       append_error("The result has no associated communicator.");
+      }
+     else if (matrix_dist_pt != 0 &&
+              matrix_dist_pt->communicator_pt() != 0 &&
+              *matrix_dist_pt->communicator_pt() !=
+              *result_dist_pt->communicator_pt())
+      {
+       local_validation_failed = true;
+       append_error("The matrix and result communicators must agree in "
+                    "TrilinosBelosSolver.");
+      }
     }
 
 
@@ -305,8 +309,9 @@ namespace oomph
     }
 
    // rhs & result:
-   if (rhs_dist_pt != 0 && result_dist_pt != 0 && rhs_dist_pt->built() &&
-       result_dist_pt->built() && *result_dist_pt != *rhs_dist_pt)
+   if (result.built() && rhs_dist_pt != 0 && result_dist_pt != 0 &&
+       rhs_dist_pt->built() && result_dist_pt->built() &&
+       *result_dist_pt != *rhs_dist_pt)
     {
      local_validation_failed = true;
      append_error("The result dimensions and distribution must agree with "
@@ -314,10 +319,11 @@ namespace oomph
     }
 
    // Number of rows
-   if (result.nrow() != rhs.nrow() ||
-       (result_dist_pt != 0 && rhs_dist_pt != 0 && result_dist_pt->built() &&
-        rhs_dist_pt->built() &&
-        result_dist_pt->nrow_local() != rhs_dist_pt->nrow_local()))
+   if (result.built() &&
+       (result.nrow() != rhs.nrow() ||
+        (result_dist_pt != 0 && rhs_dist_pt != 0 &&
+         result_dist_pt->built() && rhs_dist_pt->built() &&
+         result_dist_pt->nrow_local() != rhs_dist_pt->nrow_local())))
     {
      local_validation_failed = true;
      append_error("The result dimensions and local distribution must "
@@ -366,8 +372,16 @@ namespace oomph
         }
       }
 
-     // Check for overflow problems in representation of potentially large
-     // numbers
+     // Check that the local CSR row pointer starts at zero and that there
+     // are no overflow problems in the representation of potentially large
+     // numbers.
+     if (row_start[0] != 0)
+      {
+       local_validation_failed = true;
+       append_error("CRDoubleMatrix has an invalid first local CSR "
+                    "row-pointer value.");
+      }
+
      if (row_start[nrow_local] < 0 ||
          static_cast<unsigned long long>(row_start[nrow_local]) !=
          static_cast<unsigned long long>(nnz))
@@ -497,46 +511,60 @@ namespace oomph
 
   // We need a CRDoubleMatrix
   CRDoubleMatrix* cr_matrix_pt = dynamic_cast<CRDoubleMatrix*>(matrix_pt);
+  const LinearAlgebraDistribution* rhs_dist_pt = rhs.distribution_pt();
+  const OomphCommunicator* matrix_type_validation_communicator_pt = 0;
+  if (rhs_dist_pt != 0)
+   {
+    matrix_type_validation_communicator_pt =
+     rhs_dist_pt->communicator_pt();
+   }
+
+  bool matrix_type_validation_failed = false;
+  std::string matrix_type_validation_error;
   if (cr_matrix_pt == 0)
    {
-    throw OomphLibError("TrilinosBelosSolver only supports CRDoubleMatrix "
-                        "input.",
+    matrix_type_validation_failed = true;
+    matrix_type_validation_error =
+     "TrilinosBelosSolver only supports CRDoubleMatrix input.";
+   }
+
+  // If the RHS already supplies a communicator, make matrix-type failures
+  // collective before any process can proceed towards Tpetra. This covers
+  // the usual case in which one process is passed an incompatible matrix
+  // object while the other processes are passed CRDoubleMatrix objects.
+  // If no communicator is available, a collective check is impossible and
+  // the local error is reported directly.
+  if (matrix_type_validation_communicator_pt != 0)
+   {
+    BelosHelper::check_collective_validation(
+     matrix_type_validation_failed,
+     matrix_type_validation_error,
+     matrix_type_validation_communicator_pt);
+   }
+  else if (matrix_type_validation_failed)
+   {
+    throw OomphLibError(matrix_type_validation_error,
                         OOMPH_CURRENT_FUNCTION,
                         OOMPH_EXCEPTION_LOCATION);
    }
 
 
-  // Build result vector from rhs, but first check that the latter is
-  // legal itself
-  if (!result.built())
-   {
-#ifdef PARANOID
-    if (!rhs.built() || rhs.distribution_pt() == nullptr ||
-        !rhs.distribution_pt()->built())
-     {
-      throw OomphLibError("Cannot construct the result vector from an "
-                          "invalid RHS distribution.",
-                          OOMPH_CURRENT_FUNCTION,
-                          OOMPH_EXCEPTION_LOCATION);
-     }
-#endif
-    result.build(rhs.distribution_pt(), 0.0);
-   }
-
-
-  // hierher possibly paranoidify
-  // #ifdef PARANOID
+  // Check all matrix, RHS and any already-built result distributions before
+  // constructing an initially unbuilt result. In particular, an invalid RHS
+  // distribution must be rejected collectively before one process attempts
+  // to allocate the result while another process enters a later collective.
   BelosHelper::check_matrix_and_vectors(cr_matrix_pt, rhs, result);
-  // #endif
 
   // hierher tmp: long term: check that type is in enumeration
+  bool solver_configuration_failed = false;
+  std::string solver_configuration_error;
   if (Solver_type != GMRES)
    {
     std::ostringstream error_message;
     error_message << "Unsupported TrilinosBelosSolver solver type "
                   << Solver_type << ". Only GMRES is currently supported.";
-    throw OomphLibError(
-     error_message.str(), OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
+    solver_configuration_failed = true;
+    solver_configuration_error = error_message.str();
    }
 
 
@@ -544,11 +572,10 @@ namespace oomph
   if (Preconditioner_pt == 0 ||
       dynamic_cast<IdentityPreconditioner*>(Preconditioner_pt) == 0)
    {
-    throw OomphLibError(
+    solver_configuration_failed = true;
+    solver_configuration_error =
      "TrilinosBelosSolver currently supports only the identity "
-     "preconditioner; a non-identity preconditioner was supplied.",
-     OOMPH_CURRENT_FUNCTION,
-     OOMPH_EXCEPTION_LOCATION);
+     "preconditioner; a non-identity preconditioner was supplied.";
    }
 
 
@@ -556,13 +583,12 @@ namespace oomph
   // feasible (if mathematically questionable)
   if (Use_iterative_solver_as_preconditioner)
    {
-    throw OomphLibError(
+    solver_configuration_failed = true;
+    solver_configuration_error =
      "TrilinosBelosSolver shouldn't be used as an oomph-lib "
      "preconditioner.\n"
      "May consider it if we have a use case (though it's mathematically "
-     "questionable).",
-     OOMPH_CURRENT_FUNCTION,
-     OOMPH_EXCEPTION_LOCATION);
+     "questionable).";
    }
 
 
@@ -580,20 +606,32 @@ namespace oomph
   // Are we being silly?
   if (Max_iter == 0 || Max_iter > static_cast<unsigned>(INT_MAX))
    {
-    throw OomphLibError(
+    solver_configuration_failed = true;
+    solver_configuration_error =
      "TrilinosBelosSolver requires max_iter() to be in the range "
-     "[1, INT_MAX].",
-     OOMPH_CURRENT_FUNCTION,
-     OOMPH_EXCEPTION_LOCATION);
+     "[1, INT_MAX].";
    }
 
   // Are being silly? Part 2
   if (Tolerance < 0.0)
    {
-    throw OomphLibError(
-     "TrilinosBelosSolver requires a non-negative tolerance().",
-     OOMPH_CURRENT_FUNCTION,
-     OOMPH_EXCEPTION_LOCATION);
+    solver_configuration_failed = true;
+    solver_configuration_error =
+     "TrilinosBelosSolver requires a non-negative tolerance().";
+   }
+
+  // Solver configuration errors must also be reported collectively. A
+  // process with an invalid solver setting must not throw locally while
+  // other processes proceed into Tpetra and Belos collectives.
+  BelosHelper::check_collective_validation(
+   solver_configuration_failed,
+   solver_configuration_error,
+   cr_matrix_pt->distribution_pt()->communicator_pt());
+
+  // Build result vector from the already validated RHS distribution.
+  if (!result.built())
+   {
+    result.build(rhs.distribution_pt(), 0.0);
    }
 
 
@@ -612,17 +650,28 @@ namespace oomph
     const Teuchos::RCP<const BelosHelper::BelosMap> map =
      TpetraHelper::create_map(cr_matrix_pt->distribution_pt());
 
-    // Create Tpetra matrix
-    Teuchos::RCP<BelosHelper::TpetraMatrix> tpetra_matrix_pt =
-     Teuchos::rcp(new BelosHelper::TpetraMatrix(
-                   map, static_cast<size_t>(cr_matrix_pt->nnz())));
-
-    // Copy oomph-lib's CR matrix into Tpetra storage
+    // Copy oomph-lib's CR matrix into Tpetra storage. Tpetra's
+    // per-row-allocation constructor takes one size_t bound for every local
+    // row. 
     const unsigned nrow_local = cr_matrix_pt->distribution_pt()->nrow_local();
     const unsigned first_row = cr_matrix_pt->distribution_pt()->first_row();
     const int* row_start = cr_matrix_pt->row_start();
     const int* column_index = cr_matrix_pt->column_index();
     const double* values = cr_matrix_pt->value();
+    Teuchos::Array<size_t> entries_per_row(nrow_local);
+    for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
+     {
+      entries_per_row[local_row] =
+       static_cast<size_t>(row_start[local_row + 1] -
+                           row_start[local_row]);
+     }
+
+    // Supply the exact local row counts; an empty ArrayView correctly represents a
+    // rank that owns no rows.
+    Teuchos::RCP<BelosHelper::TpetraMatrix> tpetra_matrix_pt =
+     Teuchos::rcp(new BelosHelper::TpetraMatrix(
+                   map, entries_per_row()));
+
     for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
      {
       const int row_begin = row_start[local_row];

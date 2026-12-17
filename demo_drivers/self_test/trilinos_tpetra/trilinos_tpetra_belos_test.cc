@@ -220,7 +220,10 @@ void build_layout(const RowLayout& layout,
 /// When invalid_column is true, the first local row is instead given a
 /// column index equal to the global row count. This is one past the largest
 /// valid global column index and is used to verify that the solver rejects
-/// invalid matrix input before entering Tpetra's collective assembly.
+/// invalid matrix input before entering Tpetra's collective assembly. The
+/// caller controls this flag independently on each process, allowing the
+/// invalid-column test to inject the error on exactly one rank while all
+/// other ranks provide valid matrix data.
 //=======================================================================
 void build_matrix(const LinearAlgebraDistribution* distribution_pt,
                   const unsigned& global_row_count,
@@ -378,11 +381,16 @@ bool test_solver_for_valid_layout(const RowLayout& layout,
 ///
 /// The matrix is built with one column index equal to the global number of
 /// rows. Since valid global column indices range from zero to one less than
-/// that number, the inserted index is invalid. The test expects every
-/// process to receive an OomphLibError from the solver. It then uses an MPI
-/// reduction to verify that every process observed the expected rejection,
-/// rather than allowing a rank that did not detect the error to proceed
-/// into Tpetra assembly.
+/// that number, the inserted index is invalid. For a parallel run, only
+/// rank one inserts this invalid index; all other ranks construct valid
+/// matrix rows. In a serial run, rank zero performs the injection so that
+/// the negative test remains meaningful without MPI.
+///
+/// The test expects every process to receive an OomphLibError from the
+/// solver, including processes whose local matrix data is valid. It then
+/// uses an MPI reduction to verify that every process observed the expected
+/// rejection, rather than allowing a rank that did not detect the error to
+/// proceed into Tpetra assembly.
 ///
 /// Returns true for passed test (i.e. solve throws!); false for failure.
 //=======================================================================
@@ -405,7 +413,18 @@ bool test_invalid_column(const OomphCommunicator* communicator_pt)
  // Setup matrix and rhs
  CRDoubleMatrix matrix;
  DoubleVector rhs;
- build_matrix(&distribution, global_row_count, true, matrix, rhs);
+ unsigned invalid_column_rank = 0;
+ if (communicator_pt->nproc() > 1)
+  {
+   invalid_column_rank = 1;
+  }
+ const bool insert_invalid_column =
+  static_cast<unsigned>(communicator_pt->my_rank()) == invalid_column_rank;
+ build_matrix(&distribution,
+              global_row_count,
+              insert_invalid_column,
+              matrix,
+              rhs);
  DoubleVector result;
  TrilinosBelosSolver solver;
 
@@ -515,8 +534,9 @@ bool test_mismatched_distribution(
 /// The test is run with one, two, three and four MPI processes by the
 /// accompanying validation script. With one process it checks the uneven
 /// layout in its serial form. With multiple processes it additionally
-/// checks leading and trailing zero-row ranks, and with at least three
-/// processes it checks an interior zero-row rank.
+/// checks the even and uneven non-zero row layouts, leading and trailing
+/// zero-row ranks, and with at least three processes it checks an interior
+/// zero-row rank.
 ///
 /// After the successful solves, the test checks collective rejection of an
 /// invalid global matrix column and of a matrix/right-hand-side distribution
@@ -549,6 +569,12 @@ int main(int argc, char* argv[])
   {
    test_passed = test_solver_for_valid_layout(
     Uneven_blocks, communicator_pt, "uneven distributed solve");
+
+   if (test_passed)
+    {
+     test_passed = test_solver_for_valid_layout(
+      Even_blocks, communicator_pt, "even distributed solve");
+    }
    
    if (test_passed && communicator_pt->nproc() >= 2)
     {
