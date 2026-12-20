@@ -304,17 +304,15 @@ namespace oomph
           double* send_buffer = &empty_buffer;
           if (new_nrow_local_for_proc[dest_p] > 0)
           {
-            send_buffer =
-              Values_pt + new_first_row_for_proc[dest_p] -
-              current_first_row_data[my_rank];
+            send_buffer = Values_pt + new_first_row_for_proc[dest_p] -
+                          current_first_row_data[my_rank];
           }
 
           double* receive_buffer = &empty_buffer;
           if (new_nrow_local_from_proc[source_p] > 0)
           {
-            receive_buffer =
-              temp_data + new_first_row_from_proc[source_p] -
-              new_first_row_data[my_rank];
+            receive_buffer = temp_data + new_first_row_from_proc[source_p] -
+                             new_first_row_data[my_rank];
           }
 
           // send and receive the value

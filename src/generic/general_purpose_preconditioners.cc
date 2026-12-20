@@ -213,8 +213,7 @@ namespace oomph
     for (unsigned i = 0; i < Nrow; i++)
     {
 #ifdef PARANOID
-      if (Inv_lumped_diag_pt[i] == 0.0 ||
-          !std::isfinite(Inv_lumped_diag_pt[i]))
+      if (Inv_lumped_diag_pt[i] == 0.0 || !std::isfinite(Inv_lumped_diag_pt[i]))
       {
         std::ostringstream error_msg;
         error_msg << "Invalid lumped row sum in row " << i << ": "
@@ -283,8 +282,7 @@ namespace oomph
       }
       // invert coef (i,i)
 #ifdef PARANOID
-      if (Inv_lumped_diag_pt[i] == 0.0 ||
-          !std::isfinite(Inv_lumped_diag_pt[i]))
+      if (Inv_lumped_diag_pt[i] == 0.0 || !std::isfinite(Inv_lumped_diag_pt[i]))
       {
         std::ostringstream error_msg;
         error_msg << "Invalid lumped row sum in local row " << i << ": "
@@ -470,8 +468,8 @@ namespace oomph
       if (multiplier == 0.0 || !std::isfinite(multiplier))
       {
         std::ostringstream error_msg;
-        error_msg << "Invalid ILU(0) pivot in row " << i << ": "
-                  << multiplier << ".\n"
+        error_msg << "Invalid ILU(0) pivot in row " << i << ": " << multiplier
+                  << ".\n"
                   << "The no-pivot ILU(0) factorisation has broken down.";
         throw OomphLibError(
           error_msg.str(), OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
@@ -630,9 +628,8 @@ namespace oomph
             !std::isfinite(U_row_entry[pn].value()))
         {
           std::ostringstream error_msg;
-          error_msg << "Invalid ILU(0) pivot in row "
-                    << L_row_entry[j].index() << ": "
-                    << U_row_entry[pn].value() << ".\n"
+          error_msg << "Invalid ILU(0) pivot in row " << L_row_entry[j].index()
+                    << ": " << U_row_entry[pn].value() << ".\n"
                     << "The no-pivot ILU(0) factorisation has broken down.";
           throw OomphLibError(
             error_msg.str(), OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
