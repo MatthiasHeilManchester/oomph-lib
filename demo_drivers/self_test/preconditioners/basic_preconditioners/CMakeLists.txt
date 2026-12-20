@@ -30,8 +30,7 @@ if(OOMPH_HAS_MPI)
   include(ProcessorCount)
   ProcessorCount(NUM_PROCESSORS)
   if(NUM_PROCESSORS GREATER_EQUAL 4)
-    set(PRECONDITIONER_MPI_RUN_COMMAND
-        "${OOMPH_MPI_VARIABLENP_RUN_COMMAND}")
+    set(PRECONDITIONER_MPI_RUN_COMMAND "${OOMPH_MPI_VARIABLENP_RUN_COMMAND}")
   else()
     message(
       STATUS
@@ -43,13 +42,12 @@ endif()
 oomph_add_test(
   TEST_NAME self_test.preconditioners.basic_preconditioners
   DEPENDS_ON basic_preconditioners
-  COMMAND ./validate.sh ${OOMPH_ROOT_DIR}
-          "${PRECONDITIONER_MPI_RUN_COMMAND}"
+  COMMAND ./validate.sh ${OOMPH_ROOT_DIR} "${PRECONDITIONER_MPI_RUN_COMMAND}"
   TEST_FILES validate.sh validata)
 
 if(OOMPH_HAS_MPI AND NUM_PROCESSORS GREATER_EQUAL 4)
-  set_tests_properties(
-    self_test.preconditioners.basic_preconditioners PROPERTIES PROCESSORS 4)
+  set_tests_properties(self_test.preconditioners.basic_preconditioners
+                       PROPERTIES PROCESSORS 4)
 endif()
 
 message(VERBOSE "Leaving basic_preconditioners subdirectory")

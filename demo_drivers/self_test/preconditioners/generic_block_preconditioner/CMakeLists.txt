@@ -44,15 +44,13 @@ oomph_add_test(
   TEST_NAME self_test.preconditioners.generic_block_preconditioner
   DEPENDS_ON generic_block_preconditioner
   COMMAND ./validate.sh ${OOMPH_ROOT_DIR}
-  "${BLOCK_PRECONDITIONER_MPI_RUN_COMMAND}"
+          "${BLOCK_PRECONDITIONER_MPI_RUN_COMMAND}"
   TEST_FILES validate.sh
   SILENCE_MISSING_VALIDATA_WARNING)
 
-
 if(OOMPH_HAS_MPI AND NUM_PROCESSORS GREATER_EQUAL 4)
-  set_tests_properties(
-    self_test.preconditioners.generic_block_preconditioner PROPERTIES
-    PROCESSORS 4)
+  set_tests_properties(self_test.preconditioners.generic_block_preconditioner
+                       PROPERTIES PROCESSORS 4)
 endif()
 
 message(VERBOSE "Leaving generic block preconditioner subdirectory")
