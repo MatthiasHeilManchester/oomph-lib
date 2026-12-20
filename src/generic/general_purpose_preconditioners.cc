@@ -32,6 +32,9 @@
 // oomph-lib includes
 #include "general_purpose_preconditioners.h"
 
+// C++ includes
+#include <cmath>
+
 
 namespace oomph
 {
@@ -209,6 +212,20 @@ namespace oomph
     // invert the lumped matrix
     for (unsigned i = 0; i < Nrow; i++)
     {
+#ifdef PARANOID
+      if (Inv_lumped_diag_pt[i] == 0.0 ||
+          !std::isfinite(Inv_lumped_diag_pt[i]))
+      {
+        std::ostringstream error_msg;
+        error_msg << "Invalid lumped row sum in row " << i << ": "
+                  << Inv_lumped_diag_pt[i] << ".\n"
+                  << "The matrix-based lumped preconditioner cannot be "
+                     "constructed because division by this row sum would "
+                     "break down.";
+        throw OomphLibError(
+          error_msg.str(), OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
+      }
+#endif
       Inv_lumped_diag_pt[i] = 1.0 / Inv_lumped_diag_pt[i];
     }
 
@@ -265,6 +282,20 @@ namespace oomph
         Inv_lumped_diag_pt[i] += m_value[j];
       }
       // invert coef (i,i)
+#ifdef PARANOID
+      if (Inv_lumped_diag_pt[i] == 0.0 ||
+          !std::isfinite(Inv_lumped_diag_pt[i]))
+      {
+        std::ostringstream error_msg;
+        error_msg << "Invalid lumped row sum in local row " << i << ": "
+                  << Inv_lumped_diag_pt[i] << ".\n"
+                  << "The matrix-based lumped preconditioner cannot be "
+                     "constructed because division by this row sum would "
+                     "break down.";
+        throw OomphLibError(
+          error_msg.str(), OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
+      }
+#endif
       Inv_lumped_diag_pt[i] = 1.0 / Inv_lumped_diag_pt[i];
     }
 
@@ -435,6 +466,17 @@ namespace oomph
     for (i = 0; i < n_row - 1; i++)
     {
       multiplier = U_row_entry[U_column_start[i + 1] - 1].value();
+#ifdef PARANOID
+      if (multiplier == 0.0 || !std::isfinite(multiplier))
+      {
+        std::ostringstream error_msg;
+        error_msg << "Invalid ILU(0) pivot in row " << i << ": "
+                  << multiplier << ".\n"
+                  << "The no-pivot ILU(0) factorisation has broken down.";
+        throw OomphLibError(
+          error_msg.str(), OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
+      }
+#endif
       for (j = L_column_start[i]; j < L_column_start[i + 1]; j++)
         L_row_entry[j].value() /= multiplier;
       for (j = U_column_start[i + 1]; j < U_column_start[i + 2] - 1; j++)
@@ -583,6 +625,19 @@ namespace oomph
       for (j = L_row_start[i]; j < L_row_start[i + 1]; j++)
       {
         pn = U_row_start[L_row_entry[j].index()];
+#ifdef PARANOID
+        if (U_row_entry[pn].value() == 0.0 ||
+            !std::isfinite(U_row_entry[pn].value()))
+        {
+          std::ostringstream error_msg;
+          error_msg << "Invalid ILU(0) pivot in row "
+                    << L_row_entry[j].index() << ": "
+                    << U_row_entry[pn].value() << ".\n"
+                    << "The no-pivot ILU(0) factorisation has broken down.";
+          throw OomphLibError(
+            error_msg.str(), OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
+        }
+#endif
         multiplier = (L_row_entry[j].value() /= U_row_entry[pn].value());
         qn = j + 1;
         rn = U_row_start[i];
@@ -657,6 +712,18 @@ namespace oomph
     double x;
     for (int i = n_row - 1; i >= 0; i--)
     {
+#ifdef PARANOID
+      if (U_row_entry[U_column_start[i + 1] - 1].value() == 0.0 ||
+          !std::isfinite(U_row_entry[U_column_start[i + 1] - 1].value()))
+      {
+        std::ostringstream error_msg;
+        error_msg << "Invalid ILU(0) pivot in row " << i << ": "
+                  << U_row_entry[U_column_start[i + 1] - 1].value() << ".\n"
+                  << "The no-pivot ILU(0) triangular solve has broken down.";
+        throw OomphLibError(
+          error_msg.str(), OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
+      }
+#endif
       x = z[i] / U_row_entry[U_column_start[i + 1] - 1].value();
       z[i] = x;
       for (unsigned j = U_column_start[i]; j < U_column_start[i + 1] - 1; j++)
@@ -722,6 +789,18 @@ namespace oomph
         t = t + U_row_entry[j].value() * z[U_row_entry[j].index()];
       }
       z[i] = z[i] - t;
+#ifdef PARANOID
+      if (U_row_entry[U_row_start[i]].value() == 0.0 ||
+          !std::isfinite(U_row_entry[U_row_start[i]].value()))
+      {
+        std::ostringstream error_msg;
+        error_msg << "Invalid ILU(0) pivot in row " << i << ": "
+                  << U_row_entry[U_row_start[i]].value() << ".\n"
+                  << "The no-pivot ILU(0) triangular solve has broken down.";
+        throw OomphLibError(
+          error_msg.str(), OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
+      }
+#endif
       z[i] = z[i] / U_row_entry[U_row_start[i]].value();
     }
 

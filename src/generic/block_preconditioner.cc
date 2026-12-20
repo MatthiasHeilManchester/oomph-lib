@@ -848,41 +848,6 @@ namespace oomph
         (this->distribution_pt()->distributed() &&
          this->distribution_pt()->communicator_pt()->nproc() > 1);
 
-#ifdef PARANOID
-#ifdef OOMPH_HAS_MPI
-      if (matrix_distributed)
-      {
-        // Do we store zero rows on the current processor?
-        int local_zero_row = 0;
-        if (this->distribution_pt()->nrow_local() == 0) local_zero_row = 1;
-
-        // Figure out what the other processors found
-        int any_zero_row = 0;
-        MPI_Allreduce(&local_zero_row,
-                      &any_zero_row,
-                      1,
-                      MPI_INT,
-                      MPI_MAX,
-                      this->distribution_pt()->communicator_pt()->mpi_comm());
-
-        // Bail
-        if (any_zero_row != 0)
-        {
-          delete[] index_in_dof_block_sparse_send;
-          delete[] dof_number_sparse_send;
-          delete[] nreq_sparse;
-          delete[] nreq_sparse_for_proc;
-          throw OomphLibError(
-            "Distributed BlockPreconditioner::block_setup() does not "
-            "currently support a processor owning zero rows.",
-            OOMPH_CURRENT_FUNCTION,
-            OOMPH_EXCEPTION_LOCATION);
-        }
-      }
-#endif
-#endif
-
-
       // Matrix must be a CR matrix.
       CRDoubleMatrix* cr_matrix_pt = dynamic_cast<CRDoubleMatrix*>(matrix_pt());
 
@@ -900,23 +865,27 @@ namespace oomph
       // Get distribution.
       unsigned first_row = this->distribution_pt()->first_row();
       unsigned nrow_local = this->distribution_pt()->nrow_local();
-      unsigned last_row = first_row + nrow_local - 1;
+      // Store the local interval as a half-open range.  In particular, when
+      // nrow_local is zero, first_row and last_row_exclusive are equal.  This
+      // avoids the unsigned underflow that would result from representing an
+      // empty interval by an inclusive last row.
+      unsigned last_row_exclusive = first_row + nrow_local;
 
 #ifdef OOMPH_HAS_MPI
       // storage for the rows required by each processor in the dense
       // block lookup storage scheme
       // dense_required_rows(p,0) is the minimum global index required by proc p
-      //                 ...(p,1) is the maximum global index required by proc p
+      //                 ...(p,1) is the exclusive upper bound of the interval
       DenseMatrix<unsigned> dense_required_rows(nproc, 2);
       for (unsigned p = 0; p < nproc; p++)
       {
         dense_required_rows(p, 0) = this->distribution_pt()->first_row(p);
         dense_required_rows(p, 1) = this->distribution_pt()->first_row(p) +
-                                    this->distribution_pt()->nrow_local(p) - 1;
+                                    this->distribution_pt()->nrow_local(p);
       }
 
-      // determine the global rows That are not in the range first_row to
-      // first_row+nrow_local for which we should store the
+      // Determine the global rows that are not in the local half-open range
+      // [first_row,last_row_exclusive) for which we should store the
       // Dof_index and Index_in_dof_block for
       // then send the lists to other processors
       std::set<unsigned> sparse_global_rows_for_block_lookup;
@@ -927,7 +896,7 @@ namespace oomph
         for (unsigned i = 0; i < nnz; i++)
         {
           unsigned ci = column_index[i];
-          if (ci < first_row || ci > last_row)
+          if (ci < first_row || ci >= last_row_exclusive)
           {
             sparse_global_rows_for_block_lookup.insert(ci);
           }
@@ -965,7 +934,7 @@ namespace oomph
             }
             else
             {
-              if (Global_index_sparse[i] <= dense_required_rows(p, 1))
+              if (Global_index_sparse[i] < dense_required_rows(p, 1))
               {
                 ++nreq_sparse[p];
               }
@@ -1120,7 +1089,7 @@ namespace oomph
             {
               unsigned long global_dof = it->first;
               if (global_dof >= unsigned(first_row) &&
-                  global_dof <= unsigned(last_row))
+                  global_dof < unsigned(last_row_exclusive))
               {
                 unsigned dof_number = (it->second) + dof_offset;
                 Dof_number_dense[global_dof - first_row] = dof_number;
@@ -1253,7 +1222,7 @@ namespace oomph
           }
           first_dof_to_send[p] = ptr;
           while (ptr < my_ndof &&
-                 my_global_dofs[ptr] <= dense_required_rows(p, 1))
+                 my_global_dofs[ptr] < dense_required_rows(p, 1))
           {
             ndof_to_send[p]++;
             ptr++;
@@ -2855,7 +2824,7 @@ namespace oomph
     for (unsigned b = 0; b < para_block_vec_number_size; b++)
     {
       const unsigned para_required_block = block_vec_number[b];
-      if (para_required_block > para_n_block)
+      if (para_required_block >= para_n_block)
       {
         std::ostringstream err_msg;
         err_msg << "block_vec_number[" << b << "] is " << para_required_block
@@ -3023,7 +2992,7 @@ namespace oomph
     for (unsigned i = 0; i < para_block_vec_number_size; i++)
     {
       const unsigned para_required_block = block_vec_number[i];
-      if (para_required_block > para_nblock_types)
+      if (para_required_block >= para_nblock_types)
       {
         std::ostringstream err_msg;
         err_msg << "block_vec_number[" << i << "] is " << para_required_block
@@ -3538,7 +3507,7 @@ namespace oomph
     for (unsigned b = 0; b < para_block_vec_number_size; b++)
     {
       const unsigned para_required_block = block_vec_number[b];
-      if (para_required_block > para_n_block)
+      if (para_required_block >= para_n_block)
       {
         std::ostringstream err_msg;
         err_msg << "block_vec_number[" << b << "] is " << para_required_block
@@ -5280,32 +5249,6 @@ namespace oomph
     else
     {
 #ifdef OOMPH_HAS_MPI
-#ifdef PARANOID
-      // Does the current processor store zero rows of the matrix?
-      int local_zero_row = 0;
-      if (Internal_block_distribution_pt[block_i]->nrow_local() == 0)
-      {
-        local_zero_row = 1;
-      }
-      // What about everybody else?
-      int any_zero_row = 0;
-      MPI_Allreduce(&local_zero_row,
-                    &any_zero_row,
-                    1,
-                    MPI_INT,
-                    MPI_MAX,
-                    this->distribution_pt()->communicator_pt()->mpi_comm());
-      // Bail.
-      if (any_zero_row != 0)
-      {
-        throw OomphLibError(
-          "Distributed BlockPreconditioner::internal_get_block() does not "
-          "currently support a processor owning zero rows in this block.",
-          OOMPH_CURRENT_FUNCTION,
-          OOMPH_EXCEPTION_LOCATION);
-      }
-#endif
-
       // number of processors
       unsigned nproc = this->distribution_pt()->communicator_pt()->nproc();
 
@@ -5537,15 +5480,22 @@ namespace oomph
             nnz_recv[p][i];
         }
       }
-      int g = row_start_recv[0];
-      row_start_recv[0] = 0;
-      for (unsigned i = 1; i < nrow_local; i++)
+      // Build the local CSR row pointers from the received row nonzero
+      // counts.  A locally empty block still needs one row-pointer entry,
+      // namely row_start_recv[0] == 0, but it has no last row from which a
+      // cumulative value can be obtained.
+      if (nrow_local > 0)
       {
-        int temp_g = g;
-        g = row_start_recv[i];
-        row_start_recv[i] = row_start_recv[i - 1] + temp_g;
+        int g = row_start_recv[0];
+        row_start_recv[0] = 0;
+        for (unsigned i = 1; i < nrow_local; i++)
+        {
+          int temp_g = g;
+          g = row_start_recv[i];
+          row_start_recv[i] = row_start_recv[i - 1] + temp_g;
+        }
+        row_start_recv[nrow_local] = row_start_recv[nrow_local - 1] + g;
       }
-      row_start_recv[nrow_local] = row_start_recv[nrow_local - 1] + g;
 
       // next assemble the offset and the number of nzs in each recv block
       Vector<int*> offset_recv_block(nproc, 0);

@@ -29,7 +29,8 @@ set(SUBDIRS
     deliberately_broken_code_for_self_test_test
     locate_zeta
     faceted_surface_vtu_output
-    geom_object_fd)
+    geom_object_fd
+    preconditioners)
 
 if(OOMPH_HAS_NEW_TRILINOS)
   list(APPEND SUBDIRS trilinos_tpetra)

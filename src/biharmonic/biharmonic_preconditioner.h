@@ -119,8 +119,11 @@ namespace oomph
     {
       // delete the sub preconditioners
       delete Sub_preconditioner_1_pt;
+      Sub_preconditioner_1_pt = 0;
       delete Sub_preconditioner_2_pt;
+      Sub_preconditioner_2_pt = 0;
       delete Hijacked_sub_block_preconditioner_pt;
+      Hijacked_sub_block_preconditioner_pt = 0;
     }
 
     /// Broken copy constructor

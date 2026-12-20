@@ -254,6 +254,19 @@ namespace oomph
 
   //=============================================================================
   /// ILU(0) Preconditioner
+  ///
+  /// These implementations are deliberately simple proof-of-concept
+  /// incomplete factorisations rather than production-quality ILU packages.
+  /// They do not use pivoting, so a zero pivot can occur even when the
+  /// original matrix is nonsingular and the factorisation can consequently
+  /// break down. The compressed-column implementation is effectively
+  /// serial-only. The compressed-row implementation globalises a distributed
+  /// matrix before factorisation and therefore can require substantial memory
+  /// and does not provide a scalable distributed ILU algorithm.
+  ///
+  /// More sophisticated Trilinos-native preconditioners are available
+  /// through the Trilinos 17 integration, but they have separate
+  /// implementations.
   //=============================================================================
   template<typename MATRIX>
   class ILUZeroPreconditioner : public Preconditioner

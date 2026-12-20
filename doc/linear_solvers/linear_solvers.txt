@@ -228,6 +228,15 @@ by adding the lines
 
 to the \c Problem constructor.
 
+The ILU(0) implementations provided by \c oomph-lib are simple
+proof-of-concept implementations. They do not perform pivoting, so a
+zero pivot and factorisation breakdown are possible even for a nonsingular
+matrix. The compressed-column implementation is effectively serial-only.
+The compressed-row implementation may globalise a distributed matrix before
+factorisation, which can impose substantial memory and scalability
+limitations. Production-quality external or Trilinos-native alternatives
+should be considered where these limitations are important.
+
 Of particular interest is the availability of an "exact preconditioner"  
 <a href="../../the_data_structure/html/classoomph_1_1SuperLUPreconditioner.html"><CODE>SuperLUPreconditioner</CODE></a>
 whose use guarantees the convergence of any iterative solver within

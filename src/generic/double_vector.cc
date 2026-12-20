@@ -286,7 +286,13 @@ namespace oomph
           }
         }
 
-        // send and receive circularly
+        // Send and receive circularly.  The overlap descriptors are left at
+        // their default values when two local intervals do not overlap.  Do
+        // not form a pointer by subtracting an unrelated interval in that
+        // case: even with an MPI count of zero, the resulting pointer
+        // arithmetic is invalid.  A dummy scalar supplies a valid ignored
+        // buffer for zero-count transfers.
+        double empty_buffer = 0.0;
         for (int p = 1; p < nproc; p++)
         {
           // next processor to send to
@@ -295,16 +301,30 @@ namespace oomph
           // next processor to receive from
           unsigned source_p = (nproc + my_rank - p) % nproc;
 
+          double* send_buffer = &empty_buffer;
+          if (new_nrow_local_for_proc[dest_p] > 0)
+          {
+            send_buffer =
+              Values_pt + new_first_row_for_proc[dest_p] -
+              current_first_row_data[my_rank];
+          }
+
+          double* receive_buffer = &empty_buffer;
+          if (new_nrow_local_from_proc[source_p] > 0)
+          {
+            receive_buffer =
+              temp_data + new_first_row_from_proc[source_p] -
+              new_first_row_data[my_rank];
+          }
+
           // send and receive the value
           MPI_Status status;
-          MPI_Sendrecv(Values_pt + new_first_row_for_proc[dest_p] -
-                         current_first_row_data[my_rank],
+          MPI_Sendrecv(send_buffer,
                        new_nrow_local_for_proc[dest_p],
                        MPI_DOUBLE,
                        dest_p,
                        1,
-                       temp_data + new_first_row_from_proc[source_p] -
-                         new_first_row_data[my_rank],
+                       receive_buffer,
                        new_nrow_local_from_proc[source_p],
                        MPI_DOUBLE,
                        source_p,
@@ -948,12 +968,14 @@ namespace oomph
   /// output operator
   std::ostream& operator<<(std::ostream& out, const DoubleVector& v)
   {
-    // Do the first value outside the loop to get the ", "s right.
-    out << "[" << v[0];
-
-    for (unsigned i = 1, ni = v.nrow_local(); i < ni; i++)
+    out << "[";
+    for (unsigned i = 0, ni = v.nrow_local(); i < ni; i++)
     {
-      out << ", " << v[i];
+      if (i > 0)
+      {
+        out << ", ";
+      }
+      out << v[i];
     }
     out << "]";
 

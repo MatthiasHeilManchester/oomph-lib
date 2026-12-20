@@ -1233,7 +1233,7 @@ namespace oomph
       {
         const unsigned para_b_i = selected_block[row_i][0].row_index();
         const unsigned para_b_j = selected_block[row_i][0].column_index();
-        if (para_b_i > para_nblocks)
+        if (para_b_i >= para_nblocks)
         {
           std::ostringstream err_msg;
           err_msg << "Block index for block(" << row_i << ",0) "
@@ -1252,7 +1252,7 @@ namespace oomph
       {
         const unsigned para_b_i = selected_block[0][col_i].row_index();
         const unsigned para_b_j = selected_block[0][col_i].column_index();
-        if (para_b_j > para_nblocks)
+        if (para_b_j >= para_nblocks)
         {
           std::ostringstream err_msg;
           err_msg << "Block index for block(0," << col_i << ") "
@@ -1913,7 +1913,7 @@ namespace oomph
         throw OomphLibError(
           error_msg.str(), OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
       }
-      if (b > nblock_types())
+      if (b >= nblock_types())
       {
         std::ostringstream error_msg;
         error_msg << "You requested the distribution for the block " << b
@@ -1942,7 +1942,7 @@ namespace oomph
         throw OomphLibError(
           error_msg.str(), OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
       }
-      if (b > nblock_types())
+      if (b >= nblock_types())
       {
         std::ostringstream error_msg;
         error_msg << "You requested the distribution for the block " << b
@@ -1962,7 +1962,7 @@ namespace oomph
     LinearAlgebraDistribution* dof_block_distribution_pt(const unsigned& b)
     {
 #ifdef PARANOID
-      if (b > ndof_types())
+      if (b >= ndof_types())
       {
         std::ostringstream error_msg;
         error_msg << "You requested the distribution for the dof block " << b
@@ -2748,7 +2748,7 @@ namespace oomph
         throw OomphLibError(
           error_msg.str(), OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
       }
-      if (b > internal_nblock_types())
+      if (b >= internal_nblock_types())
       {
         std::ostringstream error_msg;
         error_msg << "You requested the distribution for the internal block "
