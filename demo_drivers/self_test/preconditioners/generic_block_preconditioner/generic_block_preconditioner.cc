@@ -20,6 +20,7 @@
 #include <cmath>
 #include <iostream>
 #include <list>
+#include <limits>
 #include <sstream>
 #include <string>
 
@@ -143,6 +144,12 @@ namespace Helpers
                        const OomphCommunicator* const communicator_pt,
                        const std::string& description)
  {
+  const bool local_error_is_finite = std::isfinite(local_error);
+  const bool all_errors_are_finite =
+   global_check(local_error_is_finite,
+                communicator_pt,
+                description + " finite error");
+
   double global_error = local_error;
 #ifdef OOMPH_HAS_MPI
   MPI_Allreduce(&local_error,
@@ -152,7 +159,10 @@ namespace Helpers
                 MPI_MAX,
                 communicator_pt->mpi_comm());
 #endif
-  return global_check(global_error <= tolerance,
+  const bool error_is_small =
+   all_errors_are_finite && std::isfinite(global_error) &&
+   global_error <= tolerance;
+  return global_check(error_is_small,
                       communicator_pt,
                       description);
  }
@@ -174,6 +184,32 @@ namespace Helpers
                 communicator_pt->mpi_comm());
 #endif
   return global_value;
+ }
+
+
+ //==========================================================================
+ /// Accumulate a finite pointwise error without allowing NaNs to be hidden.
+ //==========================================================================
+ void update_error(const double computed_value,
+                   const double expected_value,
+                   double& local_error)
+ {
+  if (!std::isfinite(computed_value) || !std::isfinite(expected_value))
+   {
+    local_error = std::numeric_limits<double>::infinity();
+   }
+  else
+   {
+    const double value_error = std::fabs(computed_value - expected_value);
+    if (!std::isfinite(value_error))
+     {
+      local_error = std::numeric_limits<double>::infinity();
+     }
+    else if (value_error > local_error)
+     {
+      local_error = value_error;
+     }
+   }
  }
 
 
@@ -257,6 +293,61 @@ namespace Helpers
 
 
  //==========================================================================
+ /// Check that a distributed object has the expected ownership distribution.
+ ///
+ /// The comparison deliberately checks the global row count, the local row
+ /// count, the first global row, the communicator and the complete ownership
+ /// partition. This makes the intended distribution explicit in the self-test
+ /// rather than relying on a redistribution call merely completing.
+ /// Return true for passed; false for failed.
+ //==========================================================================
+ bool check_distribution(
+  const LinearAlgebraDistribution* const actual_distribution_pt,
+  const LinearAlgebraDistribution* const expected_distribution_pt,
+  const OomphCommunicator* const communicator_pt,
+  const std::string& description)
+ {
+  bool passed = true;
+
+  bool distributions_are_built = false;
+  if (actual_distribution_pt != 0 && expected_distribution_pt != 0 &&
+      actual_distribution_pt->built() && expected_distribution_pt->built())
+   {
+    distributions_are_built = true;
+   }
+  bool distribution_metadata_ok = false;
+  bool ownership_ok = false;
+  if (distributions_are_built &&
+      actual_distribution_pt->communicator_pt() != 0 &&
+      expected_distribution_pt->communicator_pt() != 0)
+   {
+    const bool communicator_ok =
+     *actual_distribution_pt->communicator_pt() ==
+     *expected_distribution_pt->communicator_pt();
+    distribution_metadata_ok =
+     actual_distribution_pt->nrow() == expected_distribution_pt->nrow() &&
+     actual_distribution_pt->nrow_local() ==
+      expected_distribution_pt->nrow_local() &&
+     actual_distribution_pt->first_row() ==
+      expected_distribution_pt->first_row() &&
+     communicator_ok;
+    ownership_ok = *actual_distribution_pt == *expected_distribution_pt;
+   }
+  passed = global_check(distribution_metadata_ok,
+                        communicator_pt,
+                        description +
+                         " global/local rows, first row and communicator") &&
+   passed;
+  passed = global_check(ownership_ok,
+                        communicator_pt,
+                        description + " ownership") &&
+   passed;
+
+  return passed;
+ }
+
+
+ //==========================================================================
  /// Check the dimensions, sparsity and CSR row pointers of an extracted block.
  ///
  /// The expected nonzero count is global: each process contributes the
@@ -270,6 +361,8 @@ namespace Helpers
                   const bool explicit_zero_coupling,
                   const unsigned block_row,
                   const unsigned block_column,
+                  const LinearAlgebraDistribution* const
+                   expected_distribution_pt,
                   const OomphCommunicator* const communicator_pt)
  {
   bool passed = true;
@@ -278,10 +371,14 @@ namespace Helpers
   bool success=false;
   if (block.nrow() == 1 && block.ncol() == 1) success=true;
   // Accumulate tests via &&
-  passed = global_check(success,
-                        communicator_pt,
-                        "extracted block dimensions") &&
-   passed;
+  const bool dimensions_ok =
+   global_check(success, communicator_pt, "extracted block dimensions");
+  passed = dimensions_ok && passed;
+  if (!dimensions_ok)
+   {
+    // The remaining checks use the one-row, one-column block structure.
+    return passed;
+   }
 
   // Check global number of entries
   unsigned long global_nnz =
@@ -302,23 +399,106 @@ namespace Helpers
    passed;
 
 
- 
+  // Check the row distribution before inspecting the local CSR storage. This
+  // also verifies the expected zero-row ownership on processes that do not
+  // own any rows of this block.
+  const bool distribution_ok =
+   check_distribution(block.distribution_pt(),
+                      expected_distribution_pt,
+                      communicator_pt,
+                      "extracted block distribution");
+  passed = distribution_ok && passed;
+  if (!distribution_ok)
+   {
+    // Do not inspect local CSR storage using invalid ownership metadata.
+    return passed;
+   }
+
   // CR storage always contains nrow_local + 1 row pointers, including the
   // single row_start[0] entry required when this process owns zero rows.
+  const unsigned nrow_local = block.nrow_local();
+  const unsigned long local_nnz = block.nnz();
   const int* row_start = block.row_start();
-  bool row_pointer_ok = false;
-  if (row_start[block.nrow_local()] == block.nnz()) row_pointer_ok=true;
+  bool row_pointer_ok = row_start != 0;
+  if (row_pointer_ok)
+   {
+    if (row_start[0] != 0)
+     {
+      row_pointer_ok = false;
+     }
+    for (unsigned i = 0; i < nrow_local; i++)
+     {
+      if (row_start[i] < 0 || row_start[i + 1] < row_start[i] ||
+          static_cast<unsigned long>(row_start[i]) > local_nnz ||
+          static_cast<unsigned long>(row_start[i + 1]) > local_nnz)
+       {
+        row_pointer_ok = false;
+       }
+     }
+    if (row_start[nrow_local] < 0 ||
+        static_cast<unsigned long>(row_start[nrow_local]) != local_nnz)
+     {
+      row_pointer_ok = false;
+     }
+   }
   if (!row_pointer_ok)
    {
     oomph_info << "Block(" << block_row << "," << block_column
                << ") rank " << communicator_pt->my_rank()
-               << " has row pointer " << row_start[block.nrow_local()]
-               << " and nnz " << block.nnz() << std::endl;
+               << " has invalid CSR row pointers for " << nrow_local
+               << " local rows and " << local_nnz << " stored entries"
+               << std::endl;
    }
   // Accumulate tests via &&
   passed = global_check(row_pointer_ok,
                         communicator_pt,
-                        "extracted block CSR row pointer") &&
+                        "extracted block CSR row-pointer invariants") &&
+   passed;
+
+  // Every stored column index must refer to a column of the extracted block.
+  // Do not access the column array when the local block has no stored entries.
+  const int* column_index = block.column_index();
+  bool column_index_ok = true;
+  if (local_nnz > 0 && column_index == 0)
+   {
+    column_index_ok = false;
+   }
+  if (column_index_ok)
+   {
+    for (unsigned long j = 0; j < local_nnz; j++)
+     {
+      if (column_index[j] < 0 ||
+          static_cast<unsigned long>(column_index[j]) >= block.ncol())
+       {
+        column_index_ok = false;
+       }
+     }
+   }
+  passed = global_check(column_index_ok,
+                        communicator_pt,
+                        "extracted block column indices") &&
+   passed;
+
+  // Stored values must be finite even when their numerical value is zero.
+  const double* values = block.value();
+  bool stored_values_are_finite = true;
+  if (local_nnz > 0 && values == 0)
+   {
+    stored_values_are_finite = false;
+   }
+  if (stored_values_are_finite)
+   {
+    for (unsigned long j = 0; j < local_nnz; j++)
+     {
+      if (!std::isfinite(values[j]))
+       {
+        stored_values_are_finite = false;
+       }
+     }
+   }
+  passed = global_check(stored_values_are_finite,
+                        communicator_pt,
+                        "extracted block stored values") &&
    passed;
 
 
@@ -330,9 +510,21 @@ namespace Helpers
   if (explicit_zero_coupling && block_row != block_column)
    {
     // If we're storing values are they zero?
-    if (block.nnz() > 0)
+    if (local_nnz > 0 && values != 0)
      {
-      local_zero_value_error = std::fabs(block.value()[0]);
+      for (unsigned long j = 0; j < local_nnz; j++)
+       {
+        const double value_error = std::fabs(values[j]);
+        if (!std::isfinite(value_error))
+         {
+          local_zero_value_error =
+           std::numeric_limits<double>::infinity();
+        }
+        else if (value_error > local_zero_value_error)
+        {
+         local_zero_value_error = value_error;
+        }
+       }
      }
     // Check over all processors; accumulate tests via &&
     passed = check_global_max(local_zero_value_error,
@@ -363,6 +555,14 @@ namespace Helpers
   CRDoubleMatrix matrix;
   build_matrix(explicit_zero_couplings, communicator_pt, matrix);
 
+  bool matrix_distributed = false;
+  if (communicator_pt->nproc() > 1)
+   {
+    matrix_distributed = true;
+   }
+  LinearAlgebraDistribution expected_matrix_distribution(
+   communicator_pt, 2, matrix_distributed);
+
   Mesh mesh;
   mesh.add_element_pt(new TwoDofElement);
 
@@ -373,15 +573,38 @@ namespace Helpers
 
   bool passed = true;
 
+  // Accumulate tests via &&
+  const bool matrix_distribution_ok =
+   check_distribution(matrix.distribution_pt(),
+                      &expected_matrix_distribution,
+                      communicator_pt,
+                      "test matrix distribution");
+  passed = matrix_distribution_ok && passed;
+  if (!matrix_distribution_ok)
+   {
+    // The remaining operations require a valid global matrix distribution.
+    return passed;
+   }
+
   // Do we have two blocks?
   bool success=false;
   if (preconditioner.nblock_types() == 2) success=true;
   
   // Accumulate tests via &&
-  passed = global_check(success,
-                        communicator_pt,
-                        "two-block setup") &&
-   passed;
+  const bool block_count_ok =
+   global_check(success, communicator_pt, "two-block setup");
+  passed = block_count_ok && passed;
+  if (!block_count_ok)
+   {
+    // The block extraction calls below require both block mappings.
+    return passed;
+   }
+
+  // Each extracted block has one global row. Construct the expected
+  // distribution independently of the distribution stored by the
+  // preconditioner so that this check tests the ownership convention itself.
+  LinearAlgebraDistribution expected_block_distribution(
+   communicator_pt, 1, matrix_distributed);
   
   // In the explicit-zero case every extracted block contains one stored
   // entry. Otherwise only the diagonal blocks contain an entry.
@@ -410,6 +633,7 @@ namespace Helpers
                            explicit_zero_couplings,
                            block_row,
                            block_column,
+                           &expected_block_distribution,
                            communicator_pt) &&
        passed;
      }
@@ -429,22 +653,42 @@ namespace Helpers
   // collective checks as non-empty ones.
   Vector<DoubleVector> block_vectors;
   preconditioner.get_block_vectors(rhs, block_vectors);
-  passed = global_check(block_vectors.size() == 2,
-                        communicator_pt,
-                        "block-vector extraction") &&
+  const bool block_vector_count_ok =
+   global_check(block_vectors.size() == 2,
+                communicator_pt,
+                "block-vector extraction");
+  passed = block_vector_count_ok &&
    passed;
-  for (unsigned block_number = 0; block_number < block_vectors.size();
-       block_number++)
+  if (!block_vector_count_ok)
    {
-    double local_error = 0.0;
-    for (unsigned i = 0; i < block_vectors[block_number].nrow_local(); i++)
+    // Reassembly and preconditioner application both require two block
+    // vectors on every process.
+    return passed;
+   }
+  for (unsigned block_number = 0; block_number < 2; block_number++)
+   {
+    const bool block_vector_distribution_ok = check_distribution(
+     block_vectors[block_number].distribution_pt(),
+     preconditioner.block_distribution_pt(block_number),
+     communicator_pt,
+     "block-vector distribution");
+    passed = block_vector_distribution_ok && passed;
+    if (!block_vector_distribution_ok)
      {
-      local_error =
-       std::max(local_error,
-                std::fabs(block_vectors[block_number][i] -
-                          (10.0 + double(block_number))));
+      // Do not index block-vector entries after an ownership failure.
+      return passed;
      }
-    
+
+    double local_error = 0.0;
+    for (unsigned i = 0;
+         i < block_vectors[block_number].nrow_local();
+         i++)
+     {
+      update_error(block_vectors[block_number][i],
+                   10.0 + double(block_number),
+                   local_error);
+     }
+
     // Accumulate tests via &&
     passed = check_global_max(local_error,
                               1.0e-14,
@@ -460,8 +704,7 @@ namespace Helpers
   double local_error = 0.0;
   for (unsigned i = 0; i < reassembled.nrow_local(); i++)
    {
-    local_error =
-     std::max(local_error, std::fabs(reassembled[i] - rhs[i]));
+    update_error(reassembled[i], rhs[i], local_error);
    }
   
   // Accumulate tests via &&
@@ -478,7 +721,7 @@ namespace Helpers
   local_error = 0.0;
   for (unsigned i = 0; i < applied.nrow_local(); i++)
    {
-    local_error = std::max(local_error, std::fabs(applied[i] - rhs[i]));
+    update_error(applied[i], rhs[i], local_error);
    }
   
   // Accumulate tests via &&
@@ -491,6 +734,56 @@ namespace Helpers
   // Repeat setup with the same matrix to exercise cleanup and reconstruction
   // of the generic block data.
   preconditioner.setup(&matrix);
+
+  // A second setup must reconstruct usable mappings, not merely complete
+  // without throwing. Recheck the block count and a representative extracted
+  // coupling block before applying the identity action again.
+  const bool resetup_block_count_ok =
+   global_check(preconditioner.nblock_types() == 2,
+                communicator_pt,
+                "two-block resetup");
+  passed = resetup_block_count_ok && passed;
+  if (!resetup_block_count_ok)
+   {
+    // The repeated application requires the reconstructed block mappings.
+    return passed;
+   }
+
+  CRDoubleMatrix resetup_block;
+  preconditioner.get_block(0, 1, resetup_block);
+  unsigned expected_resetup_nnz = 0;
+  if (explicit_zero_couplings)
+   {
+    expected_resetup_nnz = 1;
+   }
+  const bool resetup_block_ok =
+   check_block(resetup_block,
+               expected_resetup_nnz,
+               explicit_zero_couplings,
+               0,
+               1,
+               &expected_block_distribution,
+               communicator_pt);
+  passed = resetup_block_ok && passed;
+  if (!resetup_block_ok)
+   {
+    // Do not apply the preconditioner after its representative block failed
+    // the structural and numerical checks above.
+    return passed;
+   }
+
+  DoubleVector resetup_applied(matrix.distribution_pt(), 0.0);
+  preconditioner.preconditioner_solve(rhs, resetup_applied);
+  local_error = 0.0;
+  for (unsigned i = 0; i < resetup_applied.nrow_local(); i++)
+   {
+    update_error(resetup_applied[i], rhs[i], local_error);
+   }
+  passed = check_global_max(local_error,
+                            1.0e-14,
+                            communicator_pt,
+                            "resetup generic block-preconditioner application") &&
+   passed;
   
   return passed;
  }
@@ -533,6 +826,31 @@ namespace Helpers
                         "empty DoubleVector stream output") &&
    passed;
 
+  passed = check_distribution(vector.distribution_pt(),
+                              &uniform_distribution,
+                              communicator_pt,
+                              "uniform vector distribution before redistribution") &&
+   passed;
+
+  unsigned long local_zero_row_processor = 0;
+  if (vector.nrow_local() == 0)
+   {
+    local_zero_row_processor = 1;
+   }
+  unsigned long expected_zero_row_processors = 0;
+  if (communicator_pt->nproc() > 2)
+   {
+    expected_zero_row_processors =
+     static_cast<unsigned long>(communicator_pt->nproc() - 2);
+   }
+  const bool zero_row_ownership_ok =
+   global_sum(local_zero_row_processor, communicator_pt) ==
+   expected_zero_row_processors;
+  passed = global_check(zero_row_ownership_ok,
+                        communicator_pt,
+                        "uniform vector zero-row ownership") &&
+   passed;
+
   // Construct a deliberately concentrated distribution: rank zero owns
   // both rows and every other rank owns an empty local interval.
   const unsigned my_rank = communicator_pt->my_rank();
@@ -547,13 +865,38 @@ namespace Helpers
    communicator_pt, first_row, nrow_local, 2);
   vector.redistribute(&concentrated_distribution);
 
+  passed = check_distribution(
+   vector.distribution_pt(),
+   &concentrated_distribution,
+   communicator_pt,
+   "concentrated vector distribution after redistribution") &&
+   passed;
+
+  local_zero_row_processor = 0;
+  if (vector.nrow_local() == 0)
+   {
+    local_zero_row_processor = 1;
+   }
+  expected_zero_row_processors = 0;
+  if (communicator_pt->nproc() > 1)
+   {
+    expected_zero_row_processors =
+     static_cast<unsigned long>(communicator_pt->nproc() - 1);
+   }
+  const bool concentrated_zero_row_ownership_ok =
+   global_sum(local_zero_row_processor, communicator_pt) ==
+   expected_zero_row_processors;
+  passed = global_check(concentrated_zero_row_ownership_ok,
+                        communicator_pt,
+                        "concentrated vector zero-row ownership") &&
+   passed;
+
   double local_error = 0.0;
   for (unsigned i = 0; i < vector.nrow_local(); i++)
    {
-    local_error =
-     std::max(local_error,
-              std::fabs(vector[i] -
-                        (20.0 + double(vector.first_row() + i))));
+    update_error(vector[i],
+                 20.0 + double(vector.first_row() + i),
+                 local_error);
    }
 
   // Accumulate tests via &&
@@ -566,13 +909,18 @@ namespace Helpers
   // Move the values back to the original uneven distribution and check that
   // the global row values have not changed.
   vector.redistribute(&uniform_distribution);
+  passed = check_distribution(
+   vector.distribution_pt(),
+   &uniform_distribution,
+   communicator_pt,
+   "uniform vector distribution after redistribution") &&
+   passed;
   local_error = 0.0;
   for (unsigned i = 0; i < vector.nrow_local(); i++)
    {
-    local_error =
-     std::max(local_error,
-              std::fabs(vector[i] -
-                        (20.0 + double(vector.first_row() + i))));
+    update_error(vector[i],
+                 20.0 + double(vector.first_row() + i),
+                 local_error);
    }
   
   // Accumulate tests via &&

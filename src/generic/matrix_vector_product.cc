@@ -29,10 +29,10 @@ namespace oomph
 {
   //============================================================================
   /// Setup the matrix vector product operator.
-  /// WARNING: This class is wrapper to Trilinos Epetra matrix vector
-  /// multiply methods, if Trilinos is not installed then this class will
-  /// function as expected, but there will be no computational speed gain.
-  /// By default the Epetra_CrsMatrix::multiply(...) are employed.
+  /// The Trilinos 17 implementation caches a fill-complete Tpetra matrix
+  /// during setup(), while Trilinos 16 retains its Epetra representation.
+  /// If Trilinos is not installed then this class still functions as
+  /// expected, but there will be no computational speed gain.
   /// The optional argument col_dist_pt is the distribution of:
   /// x if using multiply(...) or y if using multiply_transpose(...)
   /// where this is A x = y. By default, this is assumed to the uniformly
@@ -52,7 +52,30 @@ namespace oomph
 
     // determine whether we are using trilinos
     Using_trilinos = false;
-#ifdef OOMPH_HAS_OLD_TRILINOS
+#ifdef OOMPH_HAS_NEW_TRILINOS
+    // In an MPI-enabled build, retain the established lifecycle rule from
+    // the Trilinos 16 implementation: do not select a Trilinos backend until
+    // MPI_Helpers::init(...) has initialized MPI. Serial driver codes are
+    // routinely run from a parallel build without initializing MPI, and must
+    // therefore use the native oomph-lib matrix-vector product.
+    //
+    // Once MPI has been initialized, Tpetra is used for genuinely distributed
+    // matrices and for matrices attached to oomph-lib's serial communicator.
+    // A locally replicated matrix on multiple MPI processes remains on the
+    // native path because its matrix-vector product and output are replicated.
+#ifdef OOMPH_HAS_MPI
+    if (MPI_Helpers::mpi_has_been_initialised() &&
+        (matrix_pt->distributed() ||
+         matrix_pt->distribution_pt()->communicator_pt()->serial_communicator()))
+    {
+      Using_trilinos = true;
+    }
+#else
+    // In a genuinely non-MPI build there is no MPI runtime to initialize,
+    // so Trilinos 17 can provide the serial Tpetra implementation directly.
+    Using_trilinos = true;
+#endif
+#elif defined(OOMPH_HAS_OLD_TRILINOS)
 #ifdef OOMPH_HAS_MPI
     if (MPI_Helpers::mpi_has_been_initialised())
     {
@@ -81,7 +104,15 @@ namespace oomph
     // setup the operator
     if (Using_trilinos)
     {
-#ifdef OOMPH_HAS_OLD_TRILINOS
+#ifdef OOMPH_HAS_NEW_TRILINOS
+      // Convert the matrix once during setup. Tpetra stores the row map and
+      // domain map in the completed operator, so later products only transfer
+      // vector values and use Tpetra's existing communication machinery.
+      TpetraHelper::setup_tpetra(
+        matrix_pt->distribution_pt()->communicator_pt());
+      Tpetra_matrix_pt = TpetraHelper::create_tpetra_matrix(
+        matrix_pt, Column_distribution_pt);
+#elif defined(OOMPH_HAS_OLD_TRILINOS)
       double t_start = TimingHelpers::timer();
       Epetra_matrix_pt =
         TrilinosEpetraHelpers::create_distributed_epetra_matrix(
@@ -160,7 +191,9 @@ namespace oomph
     // apply the operator
     if (Using_trilinos)
     {
-#ifdef OOMPH_HAS_OLD_TRILINOS
+#ifdef OOMPH_HAS_NEW_TRILINOS
+      tpetra_multiply_helper(x, y);
+#elif defined(OOMPH_HAS_OLD_TRILINOS)
       trilinos_multiply_helper(x, y);
 #endif
     }
@@ -224,7 +257,9 @@ namespace oomph
     // apply the transpose operator
     if (Using_trilinos)
     {
-#ifdef OOMPH_HAS_OLD_TRILINOS
+#ifdef OOMPH_HAS_NEW_TRILINOS
+      tpetra_multiply_transpose_helper(x, y);
+#elif defined(OOMPH_HAS_OLD_TRILINOS)
       trilinos_multiply_transpose_helper(x, y);
 #endif
     }
@@ -233,6 +268,31 @@ namespace oomph
       Oomph_matrix_pt->multiply_transpose(x, y);
     }
   }
+
+#ifdef OOMPH_HAS_NEW_TRILINOS
+  //============================================================================
+  /// Apply the operator to the vector x and return
+  /// the result in the vector y using the cached Tpetra matrix.
+  //============================================================================
+  void MatrixVectorProduct::tpetra_multiply_helper(const DoubleVector& x,
+                                                   DoubleVector& y) const
+  {
+    TpetraHelper::apply_tpetra_matrix(
+      Tpetra_matrix_pt.getRawPtr(), x, y, false);
+  }
+
+
+  //============================================================================
+  /// Apply the transpose of the operator to the vector x and return
+  /// the result in the vector y using the cached Tpetra matrix.
+  //============================================================================
+  void MatrixVectorProduct::tpetra_multiply_transpose_helper(
+    const DoubleVector& x, DoubleVector& y) const
+  {
+    TpetraHelper::apply_tpetra_matrix(
+      Tpetra_matrix_pt.getRawPtr(), x, y, true);
+  }
+#endif
 
 #ifdef OOMPH_HAS_OLD_TRILINOS
   //============================================================================

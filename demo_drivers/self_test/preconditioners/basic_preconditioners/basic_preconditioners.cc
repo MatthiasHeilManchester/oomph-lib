@@ -32,6 +32,7 @@
 #include <cmath>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <string>
 
 using namespace oomph;
@@ -51,7 +52,62 @@ namespace Helpers
  // Convergence tolerance
  const double Tolerance = 1.0e-12;
 
+
+ //===========================================================================
+ /// Check a boolean condition consistently on all MPI processes.
+ //===========================================================================
+ bool global_check(const bool local_result,
+                   const OomphCommunicator* const communicator_pt,
+                   const std::string& description)
+ {
+  int local_failure = 0;
+  if (!local_result)
+   {
+    local_failure = 1;
+   }
+  int global_failure = local_failure;
+#ifdef OOMPH_HAS_MPI
+  MPI_Allreduce(&local_failure,
+                &global_failure,
+                1,
+                MPI_INT,
+                MPI_MAX,
+                communicator_pt->mpi_comm());
+#endif
+  if (global_failure != 0 && communicator_pt->my_rank() == 0)
+   {
+    oomph_info << "FAILED: " << description << std::endl;
+   }
+  return global_failure == 0;
+ }
+
  
+ //===========================================================================
+ /// Accumulate a finite pointwise error without allowing NaNs to be hidden.
+ //===========================================================================
+ void update_error(const double computed_value,
+                   const double expected_value,
+                   double& local_error)
+ {
+  if (!std::isfinite(computed_value) || !std::isfinite(expected_value))
+   {
+    local_error = std::numeric_limits<double>::infinity();
+   }
+  else
+   {
+    const double value_error = std::fabs(computed_value - expected_value);
+    if (!std::isfinite(value_error))
+     {
+      local_error = std::numeric_limits<double>::infinity();
+     }
+    else if (value_error > local_error)
+     {
+      local_error = value_error;
+     }
+   }
+ }
+
+
  //===========================================================================
  /// Fill a oomph-lib Vector from a small fixed-size array.
  //===========================================================================
@@ -195,21 +251,24 @@ namespace Helpers
  double global_max_error(const double local_error,
                          const OomphCommunicator* const communicator_pt)
  {
+  double global_error = local_error;
 #ifdef OOMPH_HAS_MPI
   // Each process has computed an error for the entries that it owns. The
   // test is successful only if the worst error over all processes is small.
-  double global_error = 0.0;
   MPI_Allreduce(&local_error,
                 &global_error,
                 1,
                 MPI_DOUBLE,
                 MPI_MAX,
                 communicator_pt->mpi_comm());
-  return global_error;
-#else
-  // In a serial build the local value is already the global value.
-  return local_error;
 #endif
+  // A non-finite local or reduced error is converted into an explicitly
+  // failing result rather than being allowed to pass the tolerance check.
+  if (!std::isfinite(local_error) || !std::isfinite(global_error))
+   {
+    return std::numeric_limits<double>::infinity();
+   }
+  return global_error;
  }
 
 
@@ -227,8 +286,7 @@ namespace Helpers
   const unsigned nrow_local = result.nrow_local();
   for (unsigned i = 0; i < nrow_local; i++)
    {
-    local_error = std::max(local_error, std::fabs(result[i] -
-                                                  expected[first_row + i]));
+    update_error(result[i], expected[first_row + i], local_error);
    }
 
   // Convert the local maximum into a global maximum before the caller
@@ -279,7 +337,100 @@ namespace Helpers
 
   // Return the boolean that is threaded through each test's sequence of
   // checks. Later checks must still run even if an earlier one failed.
-  return error <= Tolerance;
+  return std::isfinite(error) && error <= Tolerance;
+ }
+
+
+ //===========================================================================
+ /// Check that a preconditioner output has the expected distribution.
+ ///
+ /// When the result vector is prebuilt, the CR preconditioners must preserve
+ /// the right-hand-side distribution. Check the ownership metadata explicitly
+ /// because the numerical comparison below alone would not detect a result
+ /// stored on the wrong processes.
+ /// Return true for passed; false for failed.
+ //===========================================================================
+ bool check_output_distribution(
+  const DoubleVector& result,
+  const LinearAlgebraDistribution* const expected_distribution_pt,
+  const OomphCommunicator* const communicator_pt,
+  const std::string& description)
+ {
+  const LinearAlgebraDistribution* const actual_distribution_pt =
+   result.distribution_pt();
+  bool passed = true;
+
+  bool distributions_are_built = false;
+  if (actual_distribution_pt != 0 && expected_distribution_pt != 0 &&
+      actual_distribution_pt->built() && expected_distribution_pt->built())
+   {
+    distributions_are_built = true;
+   }
+  bool distribution_metadata_ok = false;
+  bool ownership_ok = false;
+  if (distributions_are_built &&
+      actual_distribution_pt->communicator_pt() != 0 &&
+      expected_distribution_pt->communicator_pt() != 0)
+   {
+    const bool communicator_ok =
+     *actual_distribution_pt->communicator_pt() ==
+     *expected_distribution_pt->communicator_pt();
+    distribution_metadata_ok =
+     actual_distribution_pt->nrow() == expected_distribution_pt->nrow() &&
+     actual_distribution_pt->nrow_local() ==
+      expected_distribution_pt->nrow_local() &&
+     actual_distribution_pt->first_row() ==
+      expected_distribution_pt->first_row() &&
+     communicator_ok;
+    ownership_ok = *actual_distribution_pt == *expected_distribution_pt;
+   }
+  passed = global_check(distribution_metadata_ok,
+                        communicator_pt,
+                        description +
+                         " global/local rows, first row and communicator") &&
+   passed;
+  passed = global_check(ownership_ok,
+                        communicator_pt,
+                        description + " ownership") &&
+   passed;
+
+  return passed;
+ }
+
+
+ //===========================================================================
+ /// Check a CR preconditioner result and record its independently calculated
+ /// mathematical error. This helper is used for the prebuilt-result paths;
+ /// the separate unbuilt-result checks retain their existing coverage.
+ /// Return true for passed; false for failed.
+ //===========================================================================
+ bool record_cr_result(
+  const std::string& name,
+  const DoubleVector& result,
+  const double* const expected,
+  const LinearAlgebraDistribution* const expected_distribution_pt,
+  const OomphCommunicator* const communicator_pt)
+ {
+
+  // Accumuluate tests with &&
+  bool passed = check_output_distribution(result,
+                                          expected_distribution_pt,
+                                          communicator_pt,
+                                          name + " output distribution");
+  if (!passed)
+   {
+    // The reference values are indexed using the result distribution. Do not
+    // attempt that comparison after a collective distribution failure.
+    record_result(name,
+                  std::numeric_limits<double>::infinity(),
+                  communicator_pt);
+    return false;
+   }
+  passed = record_result(name,
+                         vector_error(result, expected, communicator_pt),
+                         communicator_pt) &&
+   passed;
+  return passed;
  }
 
 
@@ -312,26 +463,31 @@ namespace Helpers
   // expected to build its output vector when the caller has not done so.
   DoubleVector result;
   preconditioner.preconditioner_solve(rhs, result);
-  bool passed = record_result("identity_cr_unbuilt",
-                              vector_error(result, rhs_values, communicator_pt),
-                              communicator_pt);
+  bool passed = record_result(
+   "identity_cr_unbuilt",
+   vector_error(result, rhs_values, communicator_pt),
+   communicator_pt);
 
   // Now provide an already-built result vector and check the ordinary
   // repeated-application path.
   result.build(rhs.distribution_pt(), -1.0);
   preconditioner.preconditioner_solve(rhs, result);
-  passed = record_result(
+  passed = record_cr_result(
    "identity_cr",
-   vector_error(result, rhs_values, communicator_pt),
+   result,
+   rhs_values,
+   rhs.distribution_pt(),
    communicator_pt) &&
    passed;
 
   // Apply the same preconditioner a second time without changing anything.
   // This catches accidental consumption or mutation of setup data.
   preconditioner.preconditioner_solve(rhs, result);
-  passed = record_result(
+  passed = record_cr_result(
    "identity_cr_repeated",
-   vector_error(result, rhs_values, communicator_pt),
+   result,
+   rhs_values,
+   rhs.distribution_pt(),
    communicator_pt) &&
    passed;
 
@@ -340,9 +496,11 @@ namespace Helpers
   // the setup/resetup lifecycle.
   preconditioner_pt->setup(&second_matrix);
   preconditioner.preconditioner_solve(rhs, result);
-  passed = record_result(
+  passed = record_cr_result(
    "identity_cr_resetup",
-   vector_error(result, rhs_values, communicator_pt),
+   result,
+   rhs_values,
+   rhs.distribution_pt(),
    communicator_pt) &&
    passed;
   return passed;
@@ -389,16 +547,20 @@ namespace Helpers
    passed;
   result.build(rhs.distribution_pt(), -1.0);
   cr_preconditioner.preconditioner_solve(rhs, result);
-  passed = record_result(
+  passed = record_cr_result(
    "diagonal_cr_repeated",
-   vector_error(result, expected, communicator_pt),
+   result,
+   expected,
+   rhs.distribution_pt(),
    communicator_pt) &&
    passed;
   cr_preconditioner_pt->setup(&second_matrix);
   cr_preconditioner.preconditioner_solve(rhs, result);
-  passed = record_result(
+  passed = record_cr_result(
    "diagonal_cr_resetup",
-   vector_error(result, expected_second, communicator_pt),
+   result,
+   expected_second,
+   rhs.distribution_pt(),
    communicator_pt) &&
    passed;
 
@@ -479,16 +641,20 @@ namespace Helpers
    passed;
   result.build(rhs.distribution_pt(), -1.0);
   cr_preconditioner.preconditioner_solve(rhs, result);
-  passed = record_result(
+  passed = record_cr_result(
    "lumped_cr_repeated",
-   vector_error(result, expected, communicator_pt),
+   result,
+   expected,
+   rhs.distribution_pt(),
    communicator_pt) &&
    passed;
   cr_preconditioner_pt->setup(&second_matrix);
   cr_preconditioner.preconditioner_solve(rhs, result);
-  passed = record_result(
+  passed = record_cr_result(
    "lumped_cr_resetup",
-   vector_error(result, expected_second, communicator_pt),
+   result,
+   expected_second,
+   rhs.distribution_pt(),
    communicator_pt) &&
    passed;
 
@@ -580,16 +746,20 @@ namespace Helpers
    passed;
   result.build(rhs.distribution_pt(), -1.0);
   cr_preconditioner.preconditioner_solve(rhs, result);
-  passed = record_result(
+  passed = record_cr_result(
    "ilu_cr_repeated",
-   vector_error(result, expected, communicator_pt),
+   result,
+   expected,
+   rhs.distribution_pt(),
    communicator_pt) &&
    passed;
   cr_preconditioner_pt->setup(&second_matrix);
   cr_preconditioner.preconditioner_solve(rhs, result);
-  passed = record_result(
+  passed = record_cr_result(
    "ilu_cr_resetup",
-   vector_error(result, expected_second, communicator_pt),
+   result,
+   expected_second,
+   rhs.distribution_pt(),
    communicator_pt) &&
    passed;
 

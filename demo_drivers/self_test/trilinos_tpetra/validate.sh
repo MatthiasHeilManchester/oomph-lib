@@ -7,9 +7,10 @@ OOMPH_ROOT_DIR=$1
 MPI_VARIABLENP_RUN_COMMAND="$2"
 
 # Set the number of validation groups whose successful completion is checked
-# by validate_ok_count below. The prerequisite group and the distributed
-# Belos solve group each contribute one OK entry to the validation log.
-NUM_TESTS=2
+# by validate_ok_count below. The prerequisite group, distributed Belos solve
+# group and distributed matrix-vector product group each contribute one OK
+# entry to the validation log.
+NUM_TESTS=3
 
 # Doc what we're using to run tests on two processors
 echo " " 
@@ -91,6 +92,36 @@ if [ $nbelos -eq 4 ]; then
 else
     echo "   [FAILED] -- only "$nbelos" distributed Belos sub-tests passed." \
         >> validation.log
+fi
+
+#----------------------------------------------------------------------
+
+echo " " >> validation.log
+echo "distributed Tpetra matrix-vector product validation" >> validation.log
+echo "--------------------------------------------------" >> validation.log
+echo " " >> validation.log
+
+# Exercise serial and distributed CR/CC matrix products, off-process column
+# references, rectangular operators, zero-row ranks, empty and explicit-zero
+# matrices, transpose products and cached MatrixVectorProduct resetup. The
+# executable is run with each process count used by the Tpetra self-tests.
+for np in `echo $np_list`; do
+    MPI_RUN_COMMAND=`echo $MPI_VARIABLENP_RUN_COMMAND | sed -e "s/OOMPHNP/$np/g"`
+    if test -n "$MPI_RUN_COMMAND"; then
+        $MPI_RUN_COMMAND ../trilinos_tpetra_matvec_test > OUTPUT_MATVEC_np$np
+    else
+        ../trilinos_tpetra_matvec_test > OUTPUT_MATVEC_np$np
+    fi
+done
+
+nmatvec=`cat OUTPUT_MATVEC_np* 2>/dev/null | \
+    grep -c "Test for distributed Tpetra matrix-vector products passed"`
+if [ $nmatvec -eq 4 ]; then
+    echo "   [OK] -- 4 distributed Tpetra matrix-vector product sub-tests passed" \
+        >> validation.log
+else
+    echo "   [FAILED] -- only "$nmatvec" distributed Tpetra matrix-vector product \
+sub-tests passed." >> validation.log
 fi
 
 #----------------------------------------------------------------------

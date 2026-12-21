@@ -36,15 +36,24 @@
 #include "linear_algebra_distribution.h"
 #ifdef OOMPH_HAS_OLD_TRILINOS
 #include "trilinos_helpers.h"
+#elif defined(OOMPH_HAS_NEW_TRILINOS)
+#include "trilinos_tpetra_helper.h"
 #endif
 
 namespace oomph
 {
   //=============================================================================
-  /// Matrix vector product helper class - primarily a wrapper to
-  /// Trilinos's Epetra matrix vector product methods. This allows the
-  /// epetra matrix to be assembled once and the matrix vector product to be
-  /// performed many times.
+  /// Matrix vector product helper class.
+  ///
+  /// When Trilinos 16 is enabled, this class wraps an Epetra matrix. When
+  /// Trilinos 17 is enabled, it owns a fill-complete Tpetra matrix. In either
+  /// Trilinos case the matrix representation is constructed once by setup()
+  /// and reused by subsequent products. The source CRDoubleMatrix must
+  /// therefore remain unchanged after setup(); if it changes, setup() must be
+  /// called again.
+  ///
+  /// If Trilinos is not available, or if an MPI matrix is locally replicated,
+  /// the class retains its existing oomph-lib CRDoubleMatrix fallback.
   //=============================================================================
   class MatrixVectorProduct : public DistributableLinearAlgebraObject
   {
@@ -55,9 +64,13 @@ namespace oomph
       // null pointers
 #ifdef OOMPH_HAS_OLD_TRILINOS
       Epetra_matrix_pt = 0;
+#elif defined(OOMPH_HAS_NEW_TRILINOS)
+      Tpetra_matrix_pt = Teuchos::null;
 #endif
       Oomph_matrix_pt = 0;
       Column_distribution_pt = 0;
+      Using_trilinos = false;
+      Ncol = 0;
     }
 
     /// Broken copy constructor
@@ -78,6 +91,8 @@ namespace oomph
 #ifdef OOMPH_HAS_OLD_TRILINOS
       delete Epetra_matrix_pt;
       Epetra_matrix_pt = 0;
+#elif defined(OOMPH_HAS_NEW_TRILINOS)
+      Tpetra_matrix_pt = Teuchos::null;
 #endif
       delete Oomph_matrix_pt;
       Oomph_matrix_pt = 0;
@@ -85,11 +100,14 @@ namespace oomph
       Column_distribution_pt = 0;
     }
 
-    /// Setup the matrix vector product operator.
-    /// WARNING: This class is wrapper to Trilinos Epetra matrix vector
-    /// multiply methods, if Trilinos is not installed then this class will
-    /// function as expected, but there will be no computational speed gain.
-    /// By default the Epetra_CrsMatrix::multiply(...) are employed.
+    /// Setup the matrix vector product operator. The Trilinos 17
+    /// implementation converts the CRDoubleMatrix to Tpetra storage here,
+    /// including its row and domain maps, and reuses that representation for
+    /// all subsequent products. The source matrix must not be changed after
+    /// setup(); call setup() again after any such change.
+    ///
+    /// If Trilinos is not installed then this class still functions as
+    /// expected, but there will be no computational speed gain.
     /// The optional argument col_dist_pt is the distribution of:
     /// x if using multiply(...) or y if using multiply_transpose(...)
     /// where this is A x = y. By default, this is assumed to the uniformly
@@ -122,6 +140,16 @@ namespace oomph
 
     /// The Epetra version of the matrix
     Epetra_CrsMatrix* Epetra_matrix_pt;
+#elif defined(OOMPH_HAS_NEW_TRILINOS)
+    /// Helper function for multiply(...)
+    void tpetra_multiply_helper(const DoubleVector& x, DoubleVector& y) const;
+
+    /// Helper function for multiply_transpose(...)
+    void tpetra_multiply_transpose_helper(const DoubleVector& x,
+                                          DoubleVector& y) const;
+
+    /// The cached Tpetra version of the matrix
+    Teuchos::RCP<TpetraHelper::TpetraMatrix> Tpetra_matrix_pt;
 #endif
 
     /// boolean indicating whether we are using trilinos to perform

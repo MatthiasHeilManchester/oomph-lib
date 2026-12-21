@@ -130,6 +130,7 @@ namespace oomph
     }
 
 
+#ifdef PARANOID
     /// Check that an unsigned oomph-lib index can be represented by a Tpetra
     /// ordinal.
     template<class Ordinal>
@@ -140,7 +141,11 @@ namespace oomph
     }
 
 
-    /// Check if matrix and vectors are ok for solve
+    /// Check if matrix and vectors are ok for solve.
+    ///
+    /// This is defensive input validation. It is deliberately compiled only
+    /// in PARANOID builds, where oomph-lib promises rejection of invalid
+    /// matrix, vector and distribution inputs before Tpetra collectives.
     void check_matrix_and_vectors(const CRDoubleMatrix* matrix_pt,
                                   const DoubleVector& rhs,
                                   const DoubleVector& result)
@@ -416,6 +421,7 @@ namespace oomph
       check_collective_validation(
         local_validation_failed, validation_error, communicator_pt);
     }
+#endif
 
   } // namespace BelosHelper
 
@@ -539,11 +545,13 @@ namespace oomph
     }
 
 
+#ifdef PARANOID
     // Check all matrix, RHS and any already-built result distributions before
     // constructing an initially unbuilt result. In particular, an invalid RHS
     // distribution must be rejected collectively before one process attempts
     // to allocate the result while another process enters a later collective.
     BelosHelper::check_matrix_and_vectors(cr_matrix_pt, rhs, result);
+#endif
 
     // hierher tmp: long term: check that type is in enumeration
     bool solver_configuration_failed = false;
@@ -640,54 +648,15 @@ namespace oomph
       const Teuchos::RCP<const BelosHelper::BelosMap> map =
         TpetraHelper::create_map(cr_matrix_pt->distribution_pt());
 
-      // Copy oomph-lib's CR matrix into Tpetra storage. Tpetra's
-      // per-row-allocation constructor takes one size_t bound for every local
-      // row.
-      const unsigned nrow_local = cr_matrix_pt->distribution_pt()->nrow_local();
-      const unsigned first_row = cr_matrix_pt->distribution_pt()->first_row();
-      const int* row_start = cr_matrix_pt->row_start();
-      const int* column_index = cr_matrix_pt->column_index();
-      const double* values = cr_matrix_pt->value();
-      Teuchos::Array<size_t> entries_per_row(nrow_local);
-      for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
-      {
-        entries_per_row[local_row] =
-          static_cast<size_t>(row_start[local_row + 1] - row_start[local_row]);
-      }
-
-      // Supply the exact local row counts; an empty ArrayView correctly
-      // represents a rank that owns no rows.
+      // Convert the already validated CR matrix using the shared Tpetra
+      // conversion. The matrix is square here, so the row and domain
+      // distributions are identical.
       Teuchos::RCP<BelosHelper::TpetraMatrix> tpetra_matrix_pt =
-        Teuchos::rcp(new BelosHelper::TpetraMatrix(map, entries_per_row()));
-
-      for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
-      {
-        const int row_begin = row_start[local_row];
-        const int row_end = row_start[local_row + 1];
-        const int nentry = row_end - row_begin;
-
-        Teuchos::Array<BelosHelper::BelosGlobalOrdinal> columns(nentry);
-        Teuchos::Array<BelosHelper::BelosScalar> entries(nentry);
-        for (int j = 0; j < nentry; ++j)
-        {
-          columns[j] = static_cast<BelosHelper::BelosGlobalOrdinal>(
-            column_index[row_begin + j]);
-          entries[j] =
-            static_cast<BelosHelper::BelosScalar>(values[row_begin + j]);
-        }
-
-        // Insert values
-        tpetra_matrix_pt->insertGlobalValues(
-          static_cast<BelosHelper::BelosGlobalOrdinal>(first_row + local_row),
-          columns(),
-          entries());
-      }
-
-      // Tpetra sums duplicate inserted entries during fillComplete(). It also
-      // sorts unsorted row entries, so the CR matrix need not be pre-sorted.
-      tpetra_matrix_pt->fillComplete(map, map);
+        TpetraHelper::create_tpetra_matrix(
+          cr_matrix_pt, cr_matrix_pt->distribution_pt());
 
       // Setup RHS
+      const unsigned nrow_local = cr_matrix_pt->distribution_pt()->nrow_local();
       Teuchos::RCP<BelosHelper::BelosMultiVector> tpetra_rhs_pt =
         Teuchos::rcp(new BelosHelper::BelosMultiVector(map, 1));
       Teuchos::ArrayRCP<BelosHelper::BelosScalar> rhs_values =

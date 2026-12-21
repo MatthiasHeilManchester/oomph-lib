@@ -39,6 +39,9 @@
 // oomph-lib headers
 #include "matrices.h"
 #include "linear_solver.h"
+#ifdef OOMPH_HAS_NEW_TRILINOS
+#include "trilinos_tpetra_helper.h"
+#endif
 
 
 namespace oomph
@@ -1842,7 +1845,12 @@ namespace oomph
     if (this->distributed() &&
         this->distribution_pt()->communicator_pt()->nproc() > 1)
     {
-#ifdef OOMPH_HAS_OLD_TRILINOS
+#ifdef OOMPH_HAS_NEW_TRILINOS
+      // Convert for this call only. Unlike MatrixVectorProduct, the direct
+      // matrix interface does not retain a persistent converted representation.
+      TpetraHelper::multiply_tpetra_matrix(
+        this, x, soln, x.distribution_pt(), false);
+#elif defined(OOMPH_HAS_OLD_TRILINOS)
       // This will only work if we have trilinos on board
       TrilinosEpetraHelpers::multiply(this, x, soln);
 #else
@@ -1935,7 +1943,15 @@ namespace oomph
     if (this->distributed() &&
         this->distribution_pt()->communicator_pt()->nproc() > 1)
     {
-#ifdef OOMPH_HAS_OLD_TRILINOS
+#ifdef OOMPH_HAS_NEW_TRILINOS
+      // The transpose uses the row distribution for its input and the
+      // column distribution for its output. Tpetra performs the required
+      // redistribution through the completed operator maps.
+      LinearAlgebraDistribution column_distribution(
+        x.distribution_pt()->communicator_pt(), this->ncol(), true);
+      TpetraHelper::multiply_tpetra_matrix(
+        this, x, soln, &column_distribution, true);
+#elif defined(OOMPH_HAS_OLD_TRILINOS)
       // This will only work if we have trilinos on board
       TrilinosEpetraHelpers::multiply(this, x, soln);
 #else

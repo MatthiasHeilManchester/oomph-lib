@@ -29,6 +29,8 @@
 #endif
 
 #include <cstdlib>
+#include <limits>
+#include <sstream>
 #include <string>
 
 #include "Kokkos_Core.hpp"
@@ -38,6 +40,7 @@
 #include "Teuchos_DefaultSerialComm.hpp"
 #include "Tpetra_Core.hpp"
 
+#include "matrices.h"
 #include "oomph_definitions.h"
 #include "oomph_utilities.h"
 #include "trilinos_tpetra_helper.h"
@@ -304,6 +307,7 @@ namespace oomph
     }
 
 
+#ifdef PARANOID
     //=======================================================================
     /// Append a local validation error to an existing diagnostic.
     //=======================================================================
@@ -453,6 +457,7 @@ namespace oomph
       }
 #endif
     }
+#endif
 
 
     //=======================================================================
@@ -481,7 +486,9 @@ namespace oomph
       }
 
       setup_tpetra(communicator_pt);
+#ifdef PARANOID
       validate_map_inputs(distribution_pt, communicator_pt);
+#endif
 
       Teuchos::RCP<const Teuchos::Comm<int>> communicator =
         create_teuchos_communicator(communicator_pt);
@@ -502,6 +509,576 @@ namespace oomph
                                         global_ids(),
                                         static_cast<TpetraGlobalOrdinal>(0),
                                         communicator));
+    }
+
+
+    //=======================================================================
+    /// Check the local CSR data before entering Tpetra matrix collectives.
+    //=======================================================================
+#ifdef PARANOID
+    static void validate_tpetra_matrix_inputs(
+      const CRDoubleMatrix* matrix_pt,
+      const LinearAlgebraDistribution* domain_distribution_pt)
+    {
+      // The conversion routine dereferences both arguments immediately and
+      // therefore cannot produce a useful diagnostic if either object is
+      // absent. These checks also make the ownership of the two maps
+      // explicit: the matrix supplies the range/row distribution, while the
+      // caller supplies the domain/input distribution.
+      if (matrix_pt == 0)
+      {
+        throw OomphLibError(
+          "Cannot construct a Tpetra matrix from a null CRDoubleMatrix.",
+          OOMPH_CURRENT_FUNCTION,
+          OOMPH_EXCEPTION_LOCATION);
+      }
+
+      if (domain_distribution_pt == 0)
+      {
+        throw OomphLibError(
+          "Cannot construct a Tpetra matrix with a null domain "
+          "distribution.",
+          OOMPH_CURRENT_FUNCTION,
+          OOMPH_EXCEPTION_LOCATION);
+      }
+
+      // The row distribution is needed to determine which local CSR rows are
+      // owned by this process. A matrix without that distribution cannot be
+      // represented by a distributed Tpetra row map.
+      const LinearAlgebraDistribution* row_distribution_pt =
+        matrix_pt->distribution_pt();
+      if (row_distribution_pt == 0)
+      {
+        throw OomphLibError(
+          "The CRDoubleMatrix passed to Tpetra has no row distribution.",
+          OOMPH_CURRENT_FUNCTION,
+          OOMPH_EXCEPTION_LOCATION);
+      }
+
+      // All Tpetra map, insertion and fillComplete operations below use the
+      // row-distribution communicator. It must exist before any MPI
+      // collective validation is attempted.
+      const OomphCommunicator* communicator_pt =
+        row_distribution_pt->communicator_pt();
+      if (communicator_pt == 0)
+      {
+        throw OomphLibError(
+          "The CRDoubleMatrix passed to Tpetra has no communicator.",
+          OOMPH_CURRENT_FUNCTION,
+          OOMPH_EXCEPTION_LOCATION);
+      }
+
+      bool local_validation_failed = false;
+      std::string validation_error;
+
+      // Conversion requires a completed source matrix because the CSR row
+      // pointers, column indices and values are read below.
+      if (!matrix_pt->built())
+      {
+        local_validation_failed = true;
+        validation_error = "The CRDoubleMatrix passed to Tpetra has not "
+                           "been built.";
+      }
+
+      // The domain distribution supplies the ownership of the input vector.
+      // It must be built before its local row count and global size can be
+      // used to construct the Tpetra domain map.
+      if (!domain_distribution_pt->built())
+      {
+        local_validation_failed = true;
+        if (!validation_error.empty())
+        {
+          validation_error += "\n";
+        }
+        validation_error +=
+          "The Tpetra domain distribution has not been built.";
+      }
+
+      // The row map must describe exactly the number of rows in the source
+      // matrix. This check prevents a valid-looking map from being paired
+      // with CSR data for a different global row count.
+      if (row_distribution_pt->built() &&
+          row_distribution_pt->nrow() != matrix_pt->nrow())
+      {
+        local_validation_failed = true;
+        if (!validation_error.empty())
+        {
+          validation_error += "\n";
+        }
+        validation_error +=
+          "The CRDoubleMatrix row distribution has the wrong global size.";
+      }
+
+      // The domain map owns entries of the input vector, so its global size
+      // must equal the number of matrix columns. This is deliberately
+      // separate from the row check because rectangular matrices have
+      // different range and domain dimensions.
+      if (domain_distribution_pt->built() &&
+          domain_distribution_pt->nrow() != matrix_pt->ncol())
+      {
+        local_validation_failed = true;
+        if (!validation_error.empty())
+        {
+          validation_error += "\n";
+        }
+        validation_error +=
+          "The Tpetra domain distribution has the wrong global size.";
+      }
+
+      // Tpetra requires the row and domain maps to use the same communicator.
+      // Comparing the oomph-lib communicator objects catches a mismatch
+      // before either map constructor can enter a collective on the wrong
+      // communicator.
+      if (row_distribution_pt->built() && domain_distribution_pt->built() &&
+          row_distribution_pt->communicator_pt() != 0 &&
+          domain_distribution_pt->communicator_pt() != 0 &&
+          *row_distribution_pt->communicator_pt() !=
+            *domain_distribution_pt->communicator_pt())
+      {
+        local_validation_failed = true;
+        if (!validation_error.empty())
+        {
+          validation_error += "\n";
+        }
+        validation_error +=
+          "The Tpetra row and domain distributions use different "
+          "communicators.";
+      }
+
+      // Inspect the local CSR structure before inserting any values. The
+      // row-pointer array must exist, start at zero, contain monotone ranges
+      // bounded by nnz(), and end at exactly nnz(). The column array is only
+      // required when at least one local row stores an entry. Every column
+      // index must lie in the half-open global range [0,ncol).
+      if (matrix_pt->built() && row_distribution_pt->built())
+      {
+        const unsigned nrow_local = row_distribution_pt->nrow_local();
+        const unsigned long nnz = matrix_pt->nnz();
+        const int* row_start = matrix_pt->row_start();
+        const int* column_index = matrix_pt->column_index();
+
+        if (row_start == 0)
+        {
+          local_validation_failed = true;
+          if (!validation_error.empty())
+          {
+            validation_error += "\n";
+          }
+          validation_error += "The CRDoubleMatrix has no CSR row-pointer "
+                              "array.";
+        }
+        else
+        {
+          // CSR offsets are relative to the beginning of the local storage,
+          // so the first offset must be zero.
+          if (row_start[0] != 0)
+          {
+            local_validation_failed = true;
+            if (!validation_error.empty())
+            {
+              validation_error += "\n";
+            }
+            validation_error +=
+              "The CRDoubleMatrix CSR row-pointer array does not start at "
+              "zero.";
+          }
+
+          for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
+          {
+            const int row_begin = row_start[local_row];
+            const int row_end = row_start[local_row + 1];
+
+            // A negative offset, a decreasing pair of offsets, or an offset
+            // beyond nnz() would make the subsequent CSR traversal invalid.
+            if (row_begin < 0 || row_end < row_begin ||
+                static_cast<unsigned long long>(row_end) >
+                  static_cast<unsigned long long>(nnz))
+            {
+              local_validation_failed = true;
+              if (!validation_error.empty())
+              {
+                validation_error += "\n";
+              }
+              validation_error +=
+                "The CRDoubleMatrix contains an invalid CSR row-pointer "
+                "range.";
+              break;
+            }
+
+            // An empty CSR row does not dereference column_index. This
+            // permits a positive-dimensional matrix with no stored entries.
+            if (column_index == 0 && row_end > row_begin)
+            {
+              local_validation_failed = true;
+              if (!validation_error.empty())
+              {
+                validation_error += "\n";
+              }
+              validation_error +=
+                "The CRDoubleMatrix has no column-index array for a "
+                "nonempty CSR row.";
+              break;
+            }
+
+            for (int entry = row_begin; entry < row_end; ++entry)
+            {
+              const int column = column_index[entry];
+              // Tpetra receives global column ordinals, so accepting a
+              // negative or too-large source index would corrupt the
+              // mathematical operator or fail later inside fillComplete().
+              if (column < 0 ||
+                  static_cast<unsigned long long>(column) >=
+                    static_cast<unsigned long long>(matrix_pt->ncol()))
+              {
+                local_validation_failed = true;
+                if (!validation_error.empty())
+                {
+                  validation_error += "\n";
+                }
+                std::ostringstream error_message;
+                error_message
+                  << "The CRDoubleMatrix contains an out-of-range column "
+                  << "index " << column << ".";
+                validation_error += error_message.str();
+                break;
+              }
+            }
+          }
+
+          // The final offset must account for every locally stored entry;
+          // otherwise either some values would be silently ignored or the
+          // insertion loop would read beyond the CSR arrays.
+          if (row_start[nrow_local] < 0 ||
+              static_cast<unsigned long long>(row_start[nrow_local]) !=
+                static_cast<unsigned long long>(nnz))
+          {
+            local_validation_failed = true;
+            if (!validation_error.empty())
+            {
+              validation_error += "\n";
+            }
+            validation_error +=
+              "The CRDoubleMatrix CSR row-pointer array has the wrong "
+              "terminal value.";
+          }
+        }
+      }
+
+      // Tpetra local ordinals index entries owned by one process. Check the
+      // local row count before converting the oomph-lib size to that possibly
+      // narrower type.
+      if (row_distribution_pt->built() &&
+          static_cast<unsigned long long>(row_distribution_pt->nrow_local()) >
+            static_cast<unsigned long long>(
+              std::numeric_limits<TpetraLocalOrdinal>::max()))
+      {
+        local_validation_failed = true;
+        if (!validation_error.empty())
+        {
+          validation_error += "\n";
+        }
+        validation_error +=
+          "The local row count cannot be represented by Tpetra's local "
+          "ordinal type.";
+      }
+
+      // The domain map also uses local ordinals for its locally owned input
+      // entries, so perform the corresponding local column-count check.
+      if (domain_distribution_pt->built() &&
+          static_cast<unsigned long long>(
+            domain_distribution_pt->nrow_local()) >
+            static_cast<unsigned long long>(
+              std::numeric_limits<TpetraLocalOrdinal>::max()))
+      {
+        local_validation_failed = true;
+        if (!validation_error.empty())
+        {
+          validation_error += "\n";
+        }
+        validation_error +=
+          "The local column count cannot be represented by Tpetra's local "
+          "ordinal type.";
+      }
+
+      // Tpetra global ordinals identify rows and columns across all
+      // processes. Check the global row count before casting it to the
+      // selected Tpetra global ordinal type.
+      if (matrix_pt->built() &&
+          static_cast<unsigned long long>(matrix_pt->nrow()) >
+            static_cast<unsigned long long>(
+              std::numeric_limits<TpetraGlobalOrdinal>::max()))
+      {
+        local_validation_failed = true;
+        if (!validation_error.empty())
+        {
+          validation_error += "\n";
+        }
+        validation_error +=
+          "The global row count cannot be represented by Tpetra's global "
+          "ordinal type.";
+      }
+
+      // Perform the same representability check for the global column count,
+      // which is needed for every global column index inserted below.
+      if (matrix_pt->built() &&
+          static_cast<unsigned long long>(matrix_pt->ncol()) >
+            static_cast<unsigned long long>(
+              std::numeric_limits<TpetraGlobalOrdinal>::max()))
+      {
+        local_validation_failed = true;
+        if (!validation_error.empty())
+        {
+          validation_error += "\n";
+        }
+        validation_error +=
+          "The global column count cannot be represented by Tpetra's global "
+          "ordinal type.";
+      }
+
+      // In an MPI build, a validation error on only one rank must not cause
+      // that rank to throw while the other ranks enter Tpetra collectives.
+      // Reduce the failure flag first so every rank makes the same decision.
+#ifdef OOMPH_HAS_MPI
+      if (!communicator_pt->serial_communicator())
+      {
+        int local_failure = 0;
+        if (local_validation_failed)
+        {
+          local_failure = 1;
+        }
+
+        int any_failure = 0;
+        MPI_Allreduce(&local_failure,
+                      &any_failure,
+                      1,
+                      MPI_INT,
+                      MPI_MAX,
+                      communicator_pt->mpi_comm());
+
+        if (any_failure != 0)
+        {
+          if (validation_error.empty())
+          {
+            validation_error =
+              "Another MPI process rejected the Tpetra matrix inputs.";
+          }
+          throw OomphLibError(
+            validation_error, OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
+        }
+      }
+      else if (local_validation_failed)
+      {
+        throw OomphLibError(
+          validation_error, OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
+      }
+#else
+      if (local_validation_failed)
+      {
+        throw OomphLibError(
+          validation_error, OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
+      }
+#endif
+    }
+#endif
+
+
+    //=======================================================================
+    /// Convert an oomph-lib CRDoubleMatrix into a fill-complete Tpetra
+    /// CrsMatrix.
+    //=======================================================================
+    Teuchos::RCP<TpetraMatrix> create_tpetra_matrix(
+      const CRDoubleMatrix* matrix_pt,
+      const LinearAlgebraDistribution* domain_distribution_pt)
+    {
+#ifdef PARANOID
+      validate_tpetra_matrix_inputs(matrix_pt, domain_distribution_pt);
+#endif
+
+      // The row map owns the rows stored by this process. The domain map
+      // describes ownership of the input vector and may have a different
+      // global size for a rectangular matrix. Passing global column indices
+      // to insertGlobalValues allows Tpetra to construct its column map and
+      // import off-process input entries during apply().
+      const Teuchos::RCP<const TpetraMap> row_map_pt =
+        create_map(matrix_pt->distribution_pt());
+      const Teuchos::RCP<const TpetraMap> domain_map_pt =
+        create_map(domain_distribution_pt);
+
+      const unsigned nrow_local =
+        matrix_pt->distribution_pt()->nrow_local();
+      const int* row_start = matrix_pt->row_start();
+      const int* column_index = matrix_pt->column_index();
+      const double* values = matrix_pt->value();
+
+      // Tpetra's per-row allocation constructor requires one bound for each
+      // local row. Supplying the actual local CSR row lengths avoids treating
+      // the global number of entries as a per-row estimate and also handles
+      // ranks that own no rows.
+      Teuchos::Array<size_t> entries_per_row(nrow_local);
+      for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
+      {
+        entries_per_row[local_row] =
+          static_cast<size_t>(row_start[local_row + 1] -
+                              row_start[local_row]);
+      }
+
+      Teuchos::RCP<TpetraMatrix> matrix_tpetra_pt =
+        Teuchos::rcp(new TpetraMatrix(row_map_pt, entries_per_row()));
+
+      const unsigned first_row = matrix_pt->distribution_pt()->first_row();
+      for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
+      {
+        const int row_begin = row_start[local_row];
+        const int row_end = row_start[local_row + 1];
+        const int nentry = row_end - row_begin;
+
+        if (nentry > 0)
+        {
+          Teuchos::Array<TpetraGlobalOrdinal> columns(nentry);
+          Teuchos::Array<TpetraScalar> entries(nentry);
+          for (int entry = 0; entry < nentry; ++entry)
+          {
+            columns[entry] = static_cast<TpetraGlobalOrdinal>(
+              column_index[row_begin + entry]);
+            entries[entry] =
+              static_cast<TpetraScalar>(values[row_begin + entry]);
+          }
+
+          matrix_tpetra_pt->insertGlobalValues(
+            static_cast<TpetraGlobalOrdinal>(first_row + local_row),
+            columns(),
+            entries());
+        }
+      }
+
+      // fillComplete is collective. It sums duplicate entries and may choose
+      // a different internal sparse representation, but preserves the
+      // mathematical operator represented by the oomph-lib CSR data.
+      matrix_tpetra_pt->fillComplete(domain_map_pt, row_map_pt);
+      return matrix_tpetra_pt;
+    }
+
+
+    //=======================================================================
+    /// Apply a fill-complete Tpetra matrix to oomph-lib vectors.
+    //=======================================================================
+    void apply_tpetra_matrix(const TpetraMatrix* matrix_pt,
+                             const DoubleVector& x,
+                             DoubleVector& y,
+                             const bool& transpose)
+    {
+#ifdef PARANOID
+      // A null pointer would make the map queries below invalid. This is a
+      // caller-contract check rather than part of the Tpetra operation and
+      // is therefore enabled only in PARANOID builds.
+      if (matrix_pt == 0)
+      {
+        throw OomphLibError(
+          "Cannot apply a null Tpetra matrix.",
+          OOMPH_CURRENT_FUNCTION,
+          OOMPH_EXCEPTION_LOCATION);
+      }
+#endif
+
+      Teuchos::RCP<const TpetraMap> input_map_pt;
+      Teuchos::RCP<const TpetraMap> output_map_pt;
+      Teuchos::ETransp transpose_mode = Teuchos::NO_TRANS;
+
+      if (transpose)
+      {
+        // For A^T*x, the input has one value per matrix row and the output
+        // has one value per matrix column. Tpetra records these ownership
+        // choices as the range and domain maps, respectively.
+        input_map_pt = matrix_pt->getRangeMap();
+        output_map_pt = matrix_pt->getDomainMap();
+        transpose_mode = Teuchos::TRANS;
+      }
+      else
+      {
+        // For A*x, the input has one value per matrix column and the output
+        // has one value per matrix row.
+        input_map_pt = matrix_pt->getDomainMap();
+        output_map_pt = matrix_pt->getRangeMap();
+      }
+
+#ifdef PARANOID
+      // A matrix produced by create_tpetra_matrix() is fill-complete and has
+      // both maps. This check catches misuse of the helper with an unrelated
+      // or incompletely assembled Tpetra matrix before vector construction.
+      if (input_map_pt.is_null() || output_map_pt.is_null())
+      {
+        throw OomphLibError(
+          "The Tpetra matrix has no complete domain or range map.",
+          OOMPH_CURRENT_FUNCTION,
+          OOMPH_EXCEPTION_LOCATION);
+      }
+#endif
+
+      // Construct a Tpetra vector with exactly the map that describes the
+      // oomph-lib input distribution. The values are copied explicitly
+      // because x is a const oomph-lib vector and Tpetra::Vector owns its
+      // local storage. The local global IDs are identical because the maps
+      // were built from the same LinearAlgebraDistribution.
+      Teuchos::RCP<TpetraVector> tpetra_x_pt =
+        Teuchos::rcp(new TpetraVector(input_map_pt, false));
+      Teuchos::ArrayRCP<TpetraScalar> tpetra_x_values =
+        tpetra_x_pt->getDataNonConst();
+      for (size_t local_index = 0; local_index < tpetra_x_values.size();
+           ++local_index)
+      {
+        tpetra_x_values[local_index] =
+          static_cast<TpetraScalar>(x.values_pt()[local_index]);
+      }
+
+      // Start the output at zero so that beta=0 below overwrites every output
+      // entry, including entries from a caller-provided prebuilt vector. The
+      // output map also ensures that Tpetra owns the result on the correct
+      // row or column distribution.
+      Teuchos::RCP<TpetraVector> tpetra_y_pt =
+        Teuchos::rcp(new TpetraVector(output_map_pt, true));
+
+      // Tpetra performs all required import/export communication for
+      // off-process columns. alpha=1 requests the mathematical product and
+      // beta=0 prevents any previous output value from contributing.
+      matrix_pt->apply(*tpetra_x_pt,
+                       *tpetra_y_pt,
+                       transpose_mode,
+                       static_cast<TpetraScalar>(1.0),
+                       static_cast<TpetraScalar>(0.0));
+
+      // Copy the locally owned Tpetra result back into the already-built
+      // oomph-lib output vector. Tpetra has completed any communication
+      // before apply() returns, so no additional MPI operation is required
+      // here.
+      Teuchos::ArrayRCP<const TpetraScalar> tpetra_y_values =
+        tpetra_y_pt->getData();
+      for (size_t local_index = 0; local_index < tpetra_y_values.size();
+           ++local_index)
+      {
+        y.values_pt()[local_index] =
+          static_cast<double>(tpetra_y_values[local_index]);
+      }
+    }
+
+
+    //=======================================================================
+    /// Convert a CRDoubleMatrix for one operation and apply it to vectors.
+    //=======================================================================
+    void multiply_tpetra_matrix(
+      const CRDoubleMatrix* matrix_pt,
+      const DoubleVector& x,
+      DoubleVector& y,
+      const LinearAlgebraDistribution* domain_distribution_pt,
+      const bool& transpose)
+    {
+      // Direct CRDoubleMatrix multiplication does not own a persistent
+      // converted matrix. Keep the conversion local to this call, while
+      // sharing the same construction and application code as the cached
+      // MatrixVectorProduct implementation.
+      Teuchos::RCP<TpetraMatrix> tpetra_matrix_pt =
+        create_tpetra_matrix(matrix_pt, domain_distribution_pt);
+      apply_tpetra_matrix(
+        tpetra_matrix_pt.getRawPtr(), x, y, transpose);
     }
 
 

@@ -363,11 +363,17 @@ if (!test_teuchos_communicator(communicator_pt))
   }
  }
 
+#ifdef PARANOID
+ // The following are negative tests for the defensive validation performed
+ // by the Tpetra map helper. Oomph-lib only promises these input checks in
+ // PARANOID builds, so they must not be run in a non-PARANOID test: without
+ // PARANOID, constructing a map from an invalid distribution is outside the
+ // supported contract and need not throw an OomphLibError.
  if (nproc > 1)
  {
-  // Create a replicated distribution, i.e. a distribution where, even 
+  // Create a replicated distribution, i.e. a distribution where, even
   // though MPI is running, every processor holds the entire set of rows.
-  // This is not allowed for tpetra and the test should therefore fail
+  // Tpetra does not support this layout in the distributed MPI path.
   LinearAlgebraDistribution replicated(communicator_pt, 4, false);
   if (!test_rejected_distribution(&replicated, communicator_pt,
                                   "replicated MPI distribution rejection"))
@@ -376,16 +382,17 @@ if (!test_teuchos_communicator(communicator_pt))
   }
  }
 
- // Test a distribution where no processor holds any rows. Again this should
- // fail. 
+ // Test a distribution where no processor holds any rows. Tpetra map
+ // construction rejects a globally empty map in PARANOID builds.
  LinearAlgebraDistribution empty(communicator_pt, 0, true);
  if (!test_rejected_distribution(&empty, communicator_pt,
                                  "zero-global-row rejection"))
  {
   return false;
  }
+#endif
 
- // If we got here all the expected failures were failures and vice versa
+ // If we got here all the enabled tests have passed.
  return true;
 }
 

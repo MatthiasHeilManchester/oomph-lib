@@ -13,7 +13,8 @@ cd Validation
 
 ../basic_preconditioners > OUTPUT_RAW
 STATUS=$?
-sed '/^Oomph-lib communicator is /d' OUTPUT_RAW > OUTPUT
+sed -e '/^Oomph-lib communicator is /d' \
+  -e 's/^Processor [0-9][0-9]*:[[:space:]]*//' OUTPUT_RAW > OUTPUT
 rm -f OUTPUT_RAW
 if test "$STATUS" -ne 0; then
   exit "$STATUS"
@@ -44,7 +45,8 @@ if test -n "$MPI_VARIABLENP_RUN_COMMAND"; then
       sed -e "s/OOMPHNP/$NPROC/g"`
     $MPI_RUN_ON_NP_COMMAND ../basic_preconditioners > OUTPUT_NP_RAW$NPROC
     STATUS=$?
-    sed '/^Oomph-lib communicator is /d' OUTPUT_NP_RAW$NPROC \
+    sed -e '/^Oomph-lib communicator is /d' \
+      -e 's/^Processor [0-9][0-9]*:[[:space:]]*//' OUTPUT_NP_RAW$NPROC \
       > OUTPUT_NP$NPROC
     rm -f OUTPUT_NP_RAW$NPROC
     if test "$STATUS" -ne 0; then

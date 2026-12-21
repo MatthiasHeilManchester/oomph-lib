@@ -2616,7 +2616,8 @@ library's
 distributed linear algebra infrastructure.</a> Any of the
 preconditioners discussed in this tutorial can therefore be used 
 without change when \c oomph-lib is compiled with MPI support and if the 
-executable is run on multiple processes. 
+executable is run on multiple processes, subject to any additional
+restrictions imposed by their subsidiary solvers.
 
 For those who want to know, the technical requirements are that the distributed
 matrix and block distributions are valid rank-ordered partitions of their
@@ -2624,15 +2625,33 @@ global rows: the local intervals must be contiguous, non-overlapping and
 complete. Such partitions may be uneven, and a process may own zero global
 rows. During block extraction, a globally nonempty block may also have zero
 local rows on some processes. All processes in the communicator must
-nevertheless participate in the relevant collective operations. Blocks with
-zero global dimension are not supported by the generic block preconditioning framework.
+nevertheless participate in the relevant collective operations. Thus, zero local
+ownership is supported by the generic block setup, block extraction and vector
+redistribution infrastructure when the block is globally nonempty.
 
-We note that particular subsidiary preconditioners or linear solvers may impose stricter
-distribution requirements. For instance, some third-party linear solvers cannot
-handle distributions where some processors store zero rows. However, this is an 
-issue that the block preconditioning framework itself cannot handle. The oomph-lib wrappers 
-to such solvers must check any additional restrictions and throw an error if they 
-are violated.
+A block with positive global row and column dimensions may contain no stored
+entries, or may contain explicitly stored entries whose values are all zero.
+Both representations describe the same mathematical zero matrix. Compatible
+matrix-vector multiplication must (and existing ones do!) therefore produce the correctly distributed
+zero vector in either case. This is distinct from a genuinely zero-dimensional
+block: operations involving zero global rows or columns can be mathematically
+meaningful, but particular subsidiary preconditioners or linear solvers may
+impose additional restrictions. The generic framework does not universally
+prohibit such blocks, nor does it guarantee that every subsidiary solver
+accepts them.
+
+Finally, restrictions of a particular matrix-vector-product backend should not
+be confused with restrictions of the generic block framework. In Trilinos 17+
+builds, distributed \c CRDoubleMatrix matrix-vector products use Tpetra and
+support uneven ownership, zero-row processes, off-process column references,
+rectangular operators, empty matrices and explicitly stored zero entries.
+The \c MatrixVectorProduct wrapper caches its Tpetra representation during
+\c setup(); the source matrix must therefore be set up again after it is
+changed. Trilinos 16 builds retain their existing Epetra implementation.
+
+Wrappers around subsidiary preconditioners or linear solvers must diagnose any
+additional unsupported distribution patterns and throw an error when they are
+violated.
 
 <HR>
 <HR>

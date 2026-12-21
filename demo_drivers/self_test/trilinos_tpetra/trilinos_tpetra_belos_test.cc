@@ -538,11 +538,13 @@ bool test_mismatched_distribution(
 /// zero-row ranks, and with at least three processes it checks an interior
 /// zero-row rank.
 ///
-/// After the successful solves, the test checks collective rejection of an
-/// invalid global matrix column and of a matrix/right-hand-side distribution
-/// mismatch. These negative tests are included because an exception detected
-/// on only one process must not allow the remaining processes to enter a
-/// later Tpetra collective independently.
+/// In PARANOID builds, after the successful solves, the test also checks
+/// collective rejection of an invalid global matrix column and of a
+/// matrix/right-hand-side distribution mismatch. These negative tests are
+/// included because an exception detected on only one process must not allow
+/// the remaining processes to enter a later Tpetra collective independently.
+/// The defensive input validation they exercise is not part of the
+/// non-PARANOID contract, so the negative tests are omitted there.
 //===start_of_main========================================================
 int main(int argc, char* argv[])
 {
@@ -591,6 +593,10 @@ int main(int argc, char* argv[])
      test_passed = test_solver_for_valid_layout(
       Interior_empty_block, communicator_pt, "interior zero-row solve");
     }
+#ifdef PARANOID
+   // These tests exercise defensive validation, which is enabled only in
+   // PARANOID builds. Valid distributed solves above remain active in every
+   // build configuration.
    if (test_passed)
     {
      test_passed = test_invalid_column(communicator_pt);
@@ -599,6 +605,7 @@ int main(int argc, char* argv[])
     {
      test_passed = test_mismatched_distribution(communicator_pt);
     }
+#endif
   }
  catch (const std::exception& error)
   {
