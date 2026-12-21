@@ -449,11 +449,19 @@ namespace Helpers
                << " local rows and " << local_nnz << " stored entries"
                << std::endl;
    }
-  // Accumulate tests via &&
-  passed = global_check(row_pointer_ok,
-                        communicator_pt,
-                        "extracted block CSR row-pointer invariants") &&
-   passed;
+  // This collective result, rather than the local flag, determines whether
+  // it is safe for any process to inspect the column and value arrays below.
+  // If one process has malformed row pointers, all processes return before
+  // performing indexing based on the invalid CSR structure.
+  const bool row_pointer_structure_ok =
+   global_check(row_pointer_ok,
+                communicator_pt,
+                "extracted block CSR row-pointer invariants");
+  passed = row_pointer_structure_ok && passed;
+  if (!row_pointer_structure_ok)
+   {
+    return passed;
+   }
 
   // Every stored column index must refer to a column of the extracted block.
   // Do not access the column array when the local block has no stored entries.

@@ -725,6 +725,37 @@ bool test_distributed_nonzero_products(
                        1.0e-12) &&
   passed;
 
+ // Replace the source matrix by a positive-dimensional matrix with the
+ // same row and column distributions but no stored CSR entries. Repeating
+ // setup() must discard the previous nonzero Tpetra operator, so the cached
+ // normal product must now be the correctly distributed zero vector.
+ build_distributed_matrix(
+  No_stored_entries, row_distribution, ncol, matrix);
+ matrix_vector_product.setup(&matrix, &column_distribution);
+ const std::vector<double> expected_empty(
+  row_distribution.nrow_local(), 0.0);
+ DoubleVector empty_cache_result(&row_distribution, 23.0);
+ matrix_vector_product.multiply(x, empty_cache_result);
+ passed = check_vector(empty_cache_result,
+                       row_distribution,
+                       expected_empty,
+                       1.0e-12) &&
+  passed;
+
+ // Restore the original nonzero matrix and set up again. A successful
+ // product here proves that the cached zero representation was replaced and
+ // that no stale entries from either earlier representation survive.
+ build_distributed_matrix(
+  Nonzero_entries, row_distribution, ncol, matrix);
+ matrix_vector_product.setup(&matrix, &column_distribution);
+ DoubleVector restored_cache_result(&row_distribution, -23.0);
+ matrix_vector_product.multiply(x, restored_cache_result);
+ passed = check_vector(restored_cache_result,
+                       row_distribution,
+                       expected,
+                       1.0e-12) &&
+  passed;
+
  // Change every locally stored matrix value after setup. The cached Tpetra
  // representation must continue to describe the old operator until setup()
  // is called explicitly again.
@@ -998,7 +1029,21 @@ int main(int argc, char* argv[])
    oomph_info << "Tpetra matrix-vector product test exception on rank "
               << communicator_pt->my_rank() << ": " << error.what()
               << std::endl;
-   test_passed = false;
+#ifdef OOMPH_HAS_MPI
+   // An unexpected exception may have occurred while another rank is still
+   // inside a Tpetra or MPI collective. Do not attempt a recovery reduction:
+   // abort the genuinely distributed test communicator after printing the
+   // diagnostic so that the test cannot leave another rank blocked forever.
+   if (communicator_pt->nproc() > 1)
+    {
+     MPI_Abort(communicator_pt->mpi_comm(), 1);
+     return 1;
+    }
+#endif
+   // A serial execution has no other rank that could be left in a
+   // collective. Finalise normally and return failure to the test launcher.
+   MPI_Helpers::finalize();
+   return 1;
   }
 
  if (!collective_test_result(

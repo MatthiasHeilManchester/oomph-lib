@@ -399,6 +399,80 @@ namespace Helpers
 
 
  //===========================================================================
+ /// Safely check an initially unbuilt preconditioner result before indexing
+ /// the fixed-size mathematical reference array.
+ ///
+ /// Unlike a prebuilt CR result, an initially unbuilt result is allowed to
+ /// have a different valid distribution from the RHS. In particular, ILU may
+ /// temporarily use a globalized distribution while applying its factors.
+ /// We therefore check the global size, communicator and local ownership
+ /// interval without requiring exact ownership equality with the RHS.
+ /// Return true for passed; false for failed.
+ //===========================================================================
+ bool record_unbuilt_result(
+  const std::string& name,
+  const DoubleVector& result,
+  const double* const expected,
+  const unsigned expected_global_size,
+  const OomphCommunicator* const communicator_pt)
+ {
+  const LinearAlgebraDistribution* const result_distribution_pt =
+   result.distribution_pt();
+  bool result_built = result.built();
+  bool result_distribution_ok = false;
+
+  if (result_built && result_distribution_pt != 0 &&
+      result_distribution_pt->built() &&
+      result_distribution_pt->communicator_pt() != 0)
+   {
+    const bool communicator_ok =
+     *result_distribution_pt->communicator_pt() == *communicator_pt;
+    const bool global_size_ok =
+     result_distribution_pt->nrow() == expected_global_size;
+
+    // Check the interval before vector_error() uses first_row+i to index the
+    // fixed-size expected array. This accepts both ordinary distributed
+    // ownership and a valid globalized distribution with first_row()==0 and
+    // all global rows stored locally.
+    bool local_interval_ok = false;
+    const unsigned first_row = result_distribution_pt->first_row();
+    const unsigned nrow_local = result_distribution_pt->nrow_local();
+    if (first_row <= expected_global_size &&
+        nrow_local <= expected_global_size - first_row)
+     {
+      local_interval_ok = true;
+     }
+
+    result_distribution_ok =
+     communicator_ok && global_size_ok && local_interval_ok;
+   }
+
+  bool passed = global_check(result_built,
+                             communicator_pt,
+                             name + " result is built");
+  passed = global_check(result_distribution_ok,
+                        communicator_pt,
+                        name + " result distribution and ownership") &&
+   passed;
+
+  if (!passed)
+   {
+    // All ranks have completed the structural checks, so it is safe to
+    // record a numerical failure without dereferencing the malformed result
+    // distribution or indexing the reference array.
+    record_result(name,
+                  std::numeric_limits<double>::infinity(),
+                  communicator_pt);
+    return false;
+   }
+
+  return record_result(name,
+                       vector_error(result, expected, communicator_pt),
+                       communicator_pt);
+ }
+
+
+ //===========================================================================
  /// Check a CR preconditioner result and record its independently calculated
  /// mathematical error. This helper is used for the prebuilt-result paths;
  /// the separate unbuilt-result checks retain their existing coverage.
@@ -463,9 +537,11 @@ namespace Helpers
   // expected to build its output vector when the caller has not done so.
   DoubleVector result;
   preconditioner.preconditioner_solve(rhs, result);
-  bool passed = record_result(
+  bool passed = record_unbuilt_result(
    "identity_cr_unbuilt",
-   vector_error(result, rhs_values, communicator_pt),
+   result,
+   rhs_values,
+   rhs.nrow(),
    communicator_pt);
 
   // Now provide an already-built result vector and check the ordinary
@@ -540,9 +616,11 @@ namespace Helpers
   DoubleVector result;
   bool passed = true;
   cr_preconditioner.preconditioner_solve(rhs, result);
-  passed = record_result(
+  passed = record_unbuilt_result(
    "diagonal_cr",
-   vector_error(result, expected, communicator_pt),
+   result,
+   expected,
+   rhs.nrow(),
    communicator_pt) &&
    passed;
   result.build(rhs.distribution_pt(), -1.0);
@@ -576,9 +654,11 @@ namespace Helpers
    cc_preconditioner, cc_matrix_pt, communicator_pt);
   DoubleVector serial_result;
   cc_preconditioner.preconditioner_solve(serial_rhs, serial_result);
-  passed = record_result(
+  passed = record_unbuilt_result(
    "diagonal_cc",
-   vector_error(serial_result, expected, communicator_pt),
+   serial_result,
+   expected,
+   serial_rhs.nrow(),
    communicator_pt) &&
    passed;
   cc_preconditioner.preconditioner_solve(serial_rhs, serial_result);
@@ -634,9 +714,11 @@ namespace Helpers
   DoubleVector result;
   bool passed = true;
   cr_preconditioner.preconditioner_solve(rhs, result);
-  passed = record_result(
+  passed = record_unbuilt_result(
    "lumped_cr",
-   vector_error(result, expected, communicator_pt),
+   result,
+   expected,
+   rhs.nrow(),
    communicator_pt) &&
    passed;
   result.build(rhs.distribution_pt(), -1.0);
@@ -670,9 +752,11 @@ namespace Helpers
    cc_preconditioner, cc_matrix_pt, communicator_pt);
   DoubleVector serial_result;
   cc_preconditioner.preconditioner_solve(serial_rhs, serial_result);
-  passed = record_result(
+  passed = record_unbuilt_result(
    "lumped_cc",
-   vector_error(serial_result, expected, communicator_pt),
+   serial_result,
+   expected,
+   serial_rhs.nrow(),
    communicator_pt) &&
    passed;
   cc_preconditioner.preconditioner_solve(serial_rhs, serial_result);
@@ -739,9 +823,11 @@ namespace Helpers
   DoubleVector result;
   bool passed = true;
   cr_preconditioner.preconditioner_solve(rhs, result);
-  passed = record_result(
+  passed = record_unbuilt_result(
    "ilu_cr",
-   vector_error(result, expected, communicator_pt),
+   result,
+   expected,
+   rhs.nrow(),
    communicator_pt) &&
    passed;
   result.build(rhs.distribution_pt(), -1.0);
@@ -775,9 +861,11 @@ namespace Helpers
    cc_preconditioner, cc_matrix_pt, communicator_pt);
   DoubleVector serial_result;
   cc_preconditioner.preconditioner_solve(serial_rhs, serial_result);
-  passed = record_result(
+  passed = record_unbuilt_result(
    "ilu_cc",
-   vector_error(serial_result, expected, communicator_pt),
+   serial_result,
+   expected,
+   serial_rhs.nrow(),
    communicator_pt) &&
    passed;
   cc_preconditioner.preconditioner_solve(serial_rhs, serial_result);
