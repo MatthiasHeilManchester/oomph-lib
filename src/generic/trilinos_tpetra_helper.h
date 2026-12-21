@@ -59,9 +59,9 @@ namespace oomph
     using TpetraVector = Tpetra::
       Vector<TpetraScalar, TpetraLocalOrdinal, TpetraGlobalOrdinal, TpetraNode>;
     using TpetraMatrix = Tpetra::CrsMatrix<TpetraScalar,
-                                          TpetraLocalOrdinal,
-                                          TpetraGlobalOrdinal,
-                                          TpetraNode>;
+                                           TpetraLocalOrdinal,
+                                           TpetraGlobalOrdinal,
+                                           TpetraNode>;
 
     /// Set up Tpetra using the supplied oomph-lib communicator.
     void setup_tpetra(const OomphCommunicator* communicator_pt);

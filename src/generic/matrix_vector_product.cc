@@ -65,8 +65,9 @@ namespace oomph
     // native path because its matrix-vector product and output are replicated.
 #ifdef OOMPH_HAS_MPI
     if (MPI_Helpers::mpi_has_been_initialised() &&
-        (matrix_pt->distributed() ||
-         matrix_pt->distribution_pt()->communicator_pt()->serial_communicator()))
+        (matrix_pt->distributed() || matrix_pt->distribution_pt()
+                                       ->communicator_pt()
+                                       ->serial_communicator()))
     {
       Using_trilinos = true;
     }
@@ -110,8 +111,8 @@ namespace oomph
       // vector values and use Tpetra's existing communication machinery.
       TpetraHelper::setup_tpetra(
         matrix_pt->distribution_pt()->communicator_pt());
-      Tpetra_matrix_pt = TpetraHelper::create_tpetra_matrix(
-        matrix_pt, Column_distribution_pt);
+      Tpetra_matrix_pt =
+        TpetraHelper::create_tpetra_matrix(matrix_pt, Column_distribution_pt);
 #elif defined(OOMPH_HAS_OLD_TRILINOS)
       double t_start = TimingHelpers::timer();
       Epetra_matrix_pt =
@@ -289,8 +290,7 @@ namespace oomph
   void MatrixVectorProduct::tpetra_multiply_transpose_helper(
     const DoubleVector& x, DoubleVector& y) const
   {
-    TpetraHelper::apply_tpetra_matrix(
-      Tpetra_matrix_pt.getRawPtr(), x, y, true);
+    TpetraHelper::apply_tpetra_matrix(Tpetra_matrix_pt.getRawPtr(), x, y, true);
   }
 #endif
 

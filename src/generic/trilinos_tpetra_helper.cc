@@ -904,8 +904,7 @@ namespace oomph
       const Teuchos::RCP<const TpetraMap> domain_map_pt =
         create_map(domain_distribution_pt);
 
-      const unsigned nrow_local =
-        matrix_pt->distribution_pt()->nrow_local();
+      const unsigned nrow_local = matrix_pt->distribution_pt()->nrow_local();
       const int* row_start = matrix_pt->row_start();
       const int* column_index = matrix_pt->column_index();
       const double* values = matrix_pt->value();
@@ -918,8 +917,7 @@ namespace oomph
       for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
       {
         entries_per_row[local_row] =
-          static_cast<size_t>(row_start[local_row + 1] -
-                              row_start[local_row]);
+          static_cast<size_t>(row_start[local_row + 1] - row_start[local_row]);
       }
 
       Teuchos::RCP<TpetraMatrix> matrix_tpetra_pt =
@@ -938,8 +936,8 @@ namespace oomph
           Teuchos::Array<TpetraScalar> entries(nentry);
           for (int entry = 0; entry < nentry; ++entry)
           {
-            columns[entry] = static_cast<TpetraGlobalOrdinal>(
-              column_index[row_begin + entry]);
+            columns[entry] =
+              static_cast<TpetraGlobalOrdinal>(column_index[row_begin + entry]);
             entries[entry] =
               static_cast<TpetraScalar>(values[row_begin + entry]);
           }
@@ -973,10 +971,9 @@ namespace oomph
       // is therefore enabled only in PARANOID builds.
       if (matrix_pt == 0)
       {
-        throw OomphLibError(
-          "Cannot apply a null Tpetra matrix.",
-          OOMPH_CURRENT_FUNCTION,
-          OOMPH_EXCEPTION_LOCATION);
+        throw OomphLibError("Cannot apply a null Tpetra matrix.",
+                            OOMPH_CURRENT_FUNCTION,
+                            OOMPH_EXCEPTION_LOCATION);
       }
 #endif
 
@@ -1077,8 +1074,7 @@ namespace oomph
       // MatrixVectorProduct implementation.
       Teuchos::RCP<TpetraMatrix> tpetra_matrix_pt =
         create_tpetra_matrix(matrix_pt, domain_distribution_pt);
-      apply_tpetra_matrix(
-        tpetra_matrix_pt.getRawPtr(), x, y, transpose);
+      apply_tpetra_matrix(tpetra_matrix_pt.getRawPtr(), x, y, transpose);
     }
 
 
