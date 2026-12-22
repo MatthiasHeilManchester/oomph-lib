@@ -43,8 +43,7 @@ endif()
 
 oomph_add_test(
   TEST_NAME self_test.trilinos_tpetra
-  DEPENDS_ON trilinos_tpetra_prerequisite_test
-             trilinos_tpetra_belos_test
+  DEPENDS_ON trilinos_tpetra_prerequisite_test trilinos_tpetra_belos_test
              trilinos_tpetra_matvec_test
   COMMAND ./validate.sh ${OOMPH_ROOT_DIR} "${TRILINOS_TPETRA_MPI_COMMAND}"
   TEST_FILES validate.sh

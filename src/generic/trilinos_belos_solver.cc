@@ -652,8 +652,8 @@ namespace oomph
       // conversion. The matrix is square here, so the row and domain
       // distributions are identical.
       Teuchos::RCP<BelosHelper::TpetraMatrix> tpetra_matrix_pt =
-        TpetraHelper::create_tpetra_matrix(
-          cr_matrix_pt, cr_matrix_pt->distribution_pt());
+        TpetraHelper::create_tpetra_matrix(cr_matrix_pt,
+                                           cr_matrix_pt->distribution_pt());
 
       // Setup RHS
       const unsigned nrow_local = cr_matrix_pt->distribution_pt()->nrow_local();
