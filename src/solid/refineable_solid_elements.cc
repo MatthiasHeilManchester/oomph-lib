@@ -104,10 +104,10 @@ namespace oomph
 
       // Calculate interpolated values of the derivative of global position
       // wrt lagrangian coordinates
-      DenseMatrix<double> interpolated_G(DIM, DIM, 0.0);
+      FixedSizeMatrix<double, DIM, DIM> interpolated_G(0.0);
 
       // Setup memory for accelerations
-      Vector<double> accel(DIM, 0.0);
+      FixedSizeVector<double, DIM> accel(0.0);
 
       // Storage for Lagrangian coordinates (initialised to zero)
       Vector<double> interpolated_xi(DIM, 0.0);
@@ -788,10 +788,10 @@ namespace oomph
       Vector<double> interpolated_xi(DIM, 0.0);
 
       // Deformed tangent vectors
-      DenseMatrix<double> interpolated_G(DIM, DIM, 0.0);
+      FixedSizeMatrix<double, DIM, DIM> interpolated_G(0.0);
 
       // Setup memory for accelerations
-      Vector<double> accel(DIM, 0.0);
+      FixedSizeVector<double, DIM> accel(0.0);
 
       // Calculate displacements and derivatives and lagrangian coordinates
       for (unsigned l = 0; l < n_node; l++)
@@ -1491,7 +1491,7 @@ namespace oomph
             if (this->Incompressible)
             {
               residuals[local_eqn] +=
-                (detG - gamma) * psisp[l] * W * hang_weight;
+                (detG - gamma * gamma) * psisp[l] * W * hang_weight;
 
               // Get Jacobian too?
               if ((flag == 1) || (flag == 3))
