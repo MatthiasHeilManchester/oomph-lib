@@ -44,10 +44,9 @@ namespace oomph
   /// Constructor. Store non-owning pointers and construct the compatible
   /// square Tpetra map without setting up the oomph-lib preconditioner.
   //===========================================================================
-  OomphLibPreconditionerTpetraOperator::
-    OomphLibPreconditionerTpetraOperator(
-      Preconditioner* const preconditioner_pt,
-      const LinearAlgebraDistribution* const distribution_pt)
+  OomphLibPreconditionerTpetraOperator::OomphLibPreconditionerTpetraOperator(
+    Preconditioner* const preconditioner_pt,
+    const LinearAlgebraDistribution* const distribution_pt)
     : Preconditioner_pt(preconditioner_pt),
       Distribution_pt(distribution_pt),
       Map_pt(Teuchos::null)
@@ -103,8 +102,8 @@ namespace oomph
   //===========================================================================
   /// Return the Tpetra map describing the input space.
   //===========================================================================
-  Teuchos::RCP<const OomphLibPreconditionerTpetraOperator::TpetraMap>
-  OomphLibPreconditionerTpetraOperator::getDomainMap() const
+  Teuchos::RCP<const OomphLibPreconditionerTpetraOperator::TpetraMap> OomphLibPreconditionerTpetraOperator::
+    getDomainMap() const
   {
     return Map_pt;
   }
@@ -113,8 +112,8 @@ namespace oomph
   //===========================================================================
   /// Return the Tpetra map describing the output space.
   //===========================================================================
-  Teuchos::RCP<const OomphLibPreconditionerTpetraOperator::TpetraMap>
-  OomphLibPreconditionerTpetraOperator::getRangeMap() const
+  Teuchos::RCP<const OomphLibPreconditionerTpetraOperator::TpetraMap> OomphLibPreconditionerTpetraOperator::
+    getRangeMap() const
   {
     return Map_pt;
   }
@@ -134,15 +133,16 @@ namespace oomph
   /// Check that the adapter has only been constructed around one of the
   /// fixed linear preconditioners supported in Stage IA.
   //===========================================================================
-  void OomphLibPreconditionerTpetraOperator::
-    validate_supported_preconditioner() const
+  void OomphLibPreconditionerTpetraOperator::validate_supported_preconditioner()
+    const
   {
     const bool is_identity =
       dynamic_cast<IdentityPreconditioner*>(Preconditioner_pt) != 0;
     const bool is_diagonal =
       dynamic_cast<MatrixBasedDiagPreconditioner*>(Preconditioner_pt) != 0;
-    const bool is_lumped = dynamic_cast<
-      MatrixBasedLumpedPreconditioner<CRDoubleMatrix>*>(Preconditioner_pt) != 0;
+    const bool is_lumped =
+      dynamic_cast<MatrixBasedLumpedPreconditioner<CRDoubleMatrix>*>(
+        Preconditioner_pt) != 0;
 
     bool local_validation_failed = false;
     std::string validation_error;
@@ -168,8 +168,7 @@ namespace oomph
   /// collective entered by the other processes.
   //===========================================================================
   void OomphLibPreconditionerTpetraOperator::validate_application_inputs(
-    const TpetraMultiVector& X,
-    const TpetraMultiVector& Y) const
+    const TpetraMultiVector& X, const TpetraMultiVector& Y) const
   {
     bool local_validation_failed = false;
     std::string validation_error;
@@ -195,14 +194,12 @@ namespace oomph
     if (input_map_pt.is_null())
     {
       local_validation_failed = true;
-      validation_error =
-        "The input Tpetra multivector has a null map.";
+      validation_error = "The input Tpetra multivector has a null map.";
     }
     if (output_map_pt.is_null())
     {
       local_validation_failed = true;
-      validation_error =
-        "The output Tpetra multivector has a null map.";
+      validation_error = "The output Tpetra multivector has a null map.";
     }
 
     if (!input_map_pt.is_null())
@@ -324,8 +321,8 @@ namespace oomph
   /// result with different local ownership into a Tpetra multivector, which
   /// would either lose entries or access invalid local storage.
   //===========================================================================
-  void OomphLibPreconditionerTpetraOperator::
-    validate_preconditioner_result(const DoubleVector& output) const
+  void OomphLibPreconditionerTpetraOperator::validate_preconditioner_result(
+    const DoubleVector& output) const
   {
     bool local_validation_failed = false;
     std::string validation_error;
@@ -377,8 +374,7 @@ namespace oomph
   /// column-wise application can diverge.
   //===========================================================================
   void OomphLibPreconditionerTpetraOperator::validate_collectively(
-    const bool& local_validation_failed,
-    const std::string& local_error) const
+    const bool& local_validation_failed, const std::string& local_error) const
   {
     int local_failure = 0;
     if (local_validation_failed)
@@ -438,12 +434,11 @@ namespace oomph
   /// only afterwards, so exact X/Y aliasing does not overwrite an input
   /// column before its preconditioner action has completed.
   //===========================================================================
-  void OomphLibPreconditionerTpetraOperator::apply(
-    const TpetraMultiVector& X,
-    TpetraMultiVector& Y,
-    Teuchos::ETransp mode,
-    TpetraScalar alpha,
-    TpetraScalar beta) const
+  void OomphLibPreconditionerTpetraOperator::apply(const TpetraMultiVector& X,
+                                                   TpetraMultiVector& Y,
+                                                   Teuchos::ETransp mode,
+                                                   TpetraScalar alpha,
+                                                   TpetraScalar beta) const
   {
 #ifdef PARANOID
     bool local_validation_failed = false;
@@ -489,17 +484,14 @@ namespace oomph
     DoubleVector oomph_input(Distribution_pt, 0.0);
     DoubleVector oomph_output(Distribution_pt, 0.0);
 
-    const unsigned n_vector =
-      static_cast<unsigned>(X.getNumVectors());
+    const unsigned n_vector = static_cast<unsigned>(X.getNumVectors());
     const unsigned nrow_local = Distribution_pt->nrow_local();
     const bool beta_is_zero = beta == zero;
 
     for (unsigned column = 0; column < n_vector; ++column)
     {
-      Teuchos::ArrayRCP<const TpetraScalar> input_values =
-        X.getData(column);
-      Teuchos::ArrayRCP<TpetraScalar> output_values =
-        Y.getDataNonConst(column);
+      Teuchos::ArrayRCP<const TpetraScalar> input_values = X.getData(column);
+      Teuchos::ArrayRCP<TpetraScalar> output_values = Y.getDataNonConst(column);
 
       // Copy all locally owned input entries before invoking the oomph-lib
       // operation. This is essential when X and Y are the same MultiVector.
@@ -524,8 +516,8 @@ namespace oomph
         for (unsigned local_index = 0; local_index < nrow_local; ++local_index)
         {
           output_values[local_index] =
-            alpha * static_cast<TpetraScalar>(
-                      oomph_output.values_pt()[local_index]);
+            alpha *
+            static_cast<TpetraScalar>(oomph_output.values_pt()[local_index]);
         }
       }
       else
@@ -535,8 +527,8 @@ namespace oomph
         for (unsigned local_index = 0; local_index < nrow_local; ++local_index)
         {
           output_values[local_index] =
-            alpha * static_cast<TpetraScalar>(
-                      oomph_output.values_pt()[local_index]) +
+            alpha *
+              static_cast<TpetraScalar>(oomph_output.values_pt()[local_index]) +
             beta * output_values[local_index];
         }
       }
