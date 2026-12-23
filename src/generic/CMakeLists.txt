@@ -339,9 +339,9 @@ elseif(OOMPH_HAS_NEW_TRILINOS)
             $<TARGET_PROPERTY:Tpetra::all_libs,INTERFACE_INCLUDE_DIRECTORIES>
             $<TARGET_PROPERTY:Teuchos::all_libs,INTERFACE_INCLUDE_DIRECTORIES>
             $<TARGET_PROPERTY:Kokkos::all_libs,INTERFACE_INCLUDE_DIRECTORIES>)
-  set_source_files_properties(trilinos_belos_solver.cc
-                              trilinos_tpetra_preconditioner.cc
-                              PROPERTIES COMPILE_DEFINITIONS KOKKOS_DEPENDENCE)
+  set_source_files_properties(
+    trilinos_belos_solver.cc trilinos_tpetra_preconditioner.cc
+    PROPERTIES COMPILE_DEFINITIONS KOKKOS_DEPENDENCE)
 endif()
 
 if(OOMPH_HAS_MUMPS)
