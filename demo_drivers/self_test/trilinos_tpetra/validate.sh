@@ -8,9 +8,9 @@ MPI_VARIABLENP_RUN_COMMAND="$2"
 
 # Set the number of validation groups whose successful completion is checked
 # by validate_ok_count below. The prerequisite group, distributed Belos solve
-# group and distributed matrix-vector product group each contribute one OK
-# entry to the validation log.
-NUM_TESTS=3
+# group, distributed matrix-vector product group and preconditioner adapter
+# group each contribute one OK entry to the validation log.
+NUM_TESTS=4
 
 # Doc what we're using to run tests on two processors
 echo " " 
@@ -125,6 +125,38 @@ sub-tests passed." >> validation.log
 fi
 
 #----------------------------------------------------------------------
+
+# Exercise the selected oomph-lib preconditioners through the independent
+# Tpetra operator adapter. The executable covers alpha/beta semantics,
+# multivectors, aliasing, transpose rejection, incompatible distributions and
+# zero-row MPI ranks.
+echo " " >> validation.log
+echo "Tpetra oomph-lib preconditioner adapter validation" >> validation.log
+echo "--------------------------------------------------" >> validation.log
+echo " " >> validation.log
+
+for np in `echo $np_list`; do
+    MPI_RUN_COMMAND=`echo $MPI_VARIABLENP_RUN_COMMAND | sed -e "s/OOMPHNP/$np/g"`
+    if test -n "$MPI_RUN_COMMAND"; then
+        $MPI_RUN_COMMAND ../trilinos_tpetra_preconditioner_test \
+            > OUTPUT_PRECONDITIONER_np$np
+    else
+        ../trilinos_tpetra_preconditioner_test > OUTPUT_PRECONDITIONER_np$np
+    fi
+done
+
+npreconditioner=`cat OUTPUT_PRECONDITIONER_np* 2>/dev/null | \
+    grep -c "Test for Tpetra preconditioner operator passed"`
+if [ $npreconditioner -eq 4 ]; then
+    echo "   [OK] -- 4 Tpetra preconditioner adapter sub-tests passed" \
+        >> validation.log
+else
+    echo "   [FAILED] -- only "$npreconditioner" Tpetra preconditioner adapter \
+sub-tests passed." >> validation.log
+fi
+
+#----------------------------------------------------------------------
+
 
 # Append log to main validation log
 cat validation.log >> $OOMPH_ROOT_DIR/validation.log

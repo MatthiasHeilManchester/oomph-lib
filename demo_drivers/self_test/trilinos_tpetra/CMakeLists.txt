@@ -35,6 +35,11 @@ oomph_add_executable(
   SOURCES trilinos_tpetra_matvec_test.cc
   LIBRARIES oomph::generic)
 
+oomph_add_executable(
+  NAME trilinos_tpetra_preconditioner_test
+  SOURCES trilinos_tpetra_preconditioner_test.cc
+  LIBRARIES oomph::generic)
+
 if(OOMPH_HAS_MPI)
   set(TRILINOS_TPETRA_MPI_COMMAND "${OOMPH_MPI_VARIABLENP_RUN_COMMAND}")
 else()
@@ -44,7 +49,7 @@ endif()
 oomph_add_test(
   TEST_NAME self_test.trilinos_tpetra
   DEPENDS_ON trilinos_tpetra_prerequisite_test trilinos_tpetra_belos_test
-             trilinos_tpetra_matvec_test
+             trilinos_tpetra_matvec_test trilinos_tpetra_preconditioner_test
   COMMAND ./validate.sh ${OOMPH_ROOT_DIR} "${TRILINOS_TPETRA_MPI_COMMAND}"
   TEST_FILES validate.sh
   SILENCE_MISSING_VALIDATA_WARNING)

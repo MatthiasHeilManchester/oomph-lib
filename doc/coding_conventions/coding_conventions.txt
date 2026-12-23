@@ -582,6 +582,43 @@ described above.
   the file name, line number and current function name available to the \c
   OomphLibException object -- the object that is thrown if a run-time error
   is detected.
+  
+\subsection no_ternary_operators Do not use ternary operators
+- Yes, you can write very compact code with constructions like
+  \code
+  bool success = (residual < tol) ? true : false;
+  \endcode
+  or (for this boolean operation) even
+  \code
+  bool success = (residual < tol);
+  \endcode
+  but we prefer explicit/verbose if or if/else constructions for readability
+  \code
+  bool success=false;
+  if (residual < tol)
+   {
+    success=true;
+   }
+  \endcode
+
+\subsection eval_expressions_in_args Do not evaluate expressions in arguments to functions
+- In a similar spirit, don't evaluate expressions in arguments to
+  functions, e.g.
+  \code
+  do_something(residual < tol);
+  \endcode
+  but use
+  \code
+  bool success=false;
+  if (residual < tol)
+   {
+    success=true;
+   }
+  do_something(success);
+  \endcode
+  In addition to being easier to read, this also helps with debugging code
+  because you now have access to a variable that contains the result of
+  the expression. 
 
 
  \subsection inlining Inlining
