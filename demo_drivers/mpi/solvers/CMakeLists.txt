@@ -77,8 +77,7 @@ endif()
 oomph_add_test(
   TEST_NAME mpi.solvers
   DEPENDS_ON ${TEST_TARGET_DEPS}
-  COMMAND ${CMAKE_COMMAND} -E env
-          OOMPH_MPI_SOLVER_VERSION=${MPI_SOLVER_VERSION}
+  COMMAND ${CMAKE_COMMAND} -E env OOMPH_MPI_SOLVER_VERSION=${MPI_SOLVER_VERSION}
           ./validate.sh ${OOMPH_ROOT_DIR} "${OOMPH_MPI_RUN_COMMAND}"
   TEST_FILES validate.sh validata multi_poisson_partition.dat)
 
