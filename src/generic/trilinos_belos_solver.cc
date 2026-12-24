@@ -647,8 +647,7 @@ namespace oomph
       // the preconditioner.
       if (Setup_preconditioner_before_solve)
       {
-        const double preconditioner_setup_start =
-          TimingHelpers::timer();
+        const double preconditioner_setup_start = TimingHelpers::timer();
         preconditioner_pt->setup(cr_matrix_pt);
         const double preconditioner_setup_time =
           TimingHelpers::timer() - preconditioner_setup_start;
@@ -716,10 +715,9 @@ namespace oomph
       // this solve. Neither the adapter nor Belos owns the oomph-lib
       // preconditioner; the inherited pointer may refer to the static
       // default identity object or to a caller-owned preconditioner.
-      Teuchos::RCP<const BelosHelper::BelosOperator>
-        tpetra_preconditioner_pt =
-          Teuchos::rcp(new OomphLibPreconditionerTpetraOperator(
-            preconditioner_pt, cr_matrix_pt->distribution_pt()));
+      Teuchos::RCP<const BelosHelper::BelosOperator> tpetra_preconditioner_pt =
+        Teuchos::rcp(new OomphLibPreconditionerTpetraOperator(
+          preconditioner_pt, cr_matrix_pt->distribution_pt()));
 
       // Setup Belos linear problem:
       Teuchos::RCP<BelosHelper::BelosLinearProblem> problem_pt =
