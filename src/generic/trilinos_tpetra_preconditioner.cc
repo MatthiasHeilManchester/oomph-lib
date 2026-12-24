@@ -30,7 +30,6 @@
 #include "mpi.h"
 #endif
 
-#include <sstream>
 #include <string>
 
 #include "oomph_definitions.h"
@@ -90,7 +89,6 @@ namespace oomph
     }
     validate_collectively(local_validation_failed, validation_error);
 
-    validate_supported_preconditioner();
 #endif
 
     // The helper performs the Tpetra-specific collective map construction.
@@ -120,43 +118,6 @@ namespace oomph
 
 
 #ifdef PARANOID
-
-  //===========================================================================
-  /// The supported-preconditioner restriction below is deliberately temporary.
-  ///
-  /// Stage IA has independently validated the identity, diagonal and lumped
-  /// preconditioners only. The mathematical Tpetra adapter interface is not
-  /// inherently restricted to those classes, so this check must be revisited
-  /// when generic block preconditioners are introduced. We do not intend to
-  /// maintain an ever-growing list of dynamic_cast checks; the future
-  /// extension should provide a more general capability-based restriction.
-  /// Check that the adapter has only been constructed around one of the
-  /// fixed linear preconditioners supported in Stage IA.
-  //===========================================================================
-  void OomphLibPreconditionerTpetraOperator::validate_supported_preconditioner()
-    const
-  {
-    const bool is_identity =
-      dynamic_cast<IdentityPreconditioner*>(Preconditioner_pt) != 0;
-    const bool is_diagonal =
-      dynamic_cast<MatrixBasedDiagPreconditioner*>(Preconditioner_pt) != 0;
-    const bool is_lumped =
-      dynamic_cast<MatrixBasedLumpedPreconditioner<CRDoubleMatrix>*>(
-        Preconditioner_pt) != 0;
-
-    bool local_validation_failed = false;
-    std::string validation_error;
-    if (!is_identity && !is_diagonal && !is_lumped)
-    {
-      local_validation_failed = true;
-      validation_error =
-        "The oomph-lib Tpetra preconditioner operator currently supports "
-        "only IdentityPreconditioner, MatrixBasedDiagPreconditioner and "
-        "MatrixBasedLumpedPreconditioner<CRDoubleMatrix>.";
-    }
-    validate_collectively(local_validation_failed, validation_error);
-  }
-
 
   //===========================================================================
   /// Validate the Tpetra maps before any oomph-lib vector is constructed.
@@ -316,10 +277,11 @@ namespace oomph
   //===========================================================================
   /// Validate the distribution returned by preconditioner_solve().
   ///
-  /// The selected preconditioners are expected to preserve the input
-  /// distribution. In PARANOID builds, check this contract before copying a
-  /// result with different local ownership into a Tpetra multivector, which
-  /// would either lose entries or access invalid local storage.
+  /// Oomph-lib preconditioners used through this adapter are expected to
+  /// preserve the input distribution. In PARANOID builds, check this
+  /// contract before copying a result with different local ownership into a
+  /// Tpetra multivector, which would either lose entries or access invalid
+  /// local storage.
   //===========================================================================
   void OomphLibPreconditionerTpetraOperator::validate_preconditioner_result(
     const DoubleVector& output) const

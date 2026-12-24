@@ -45,7 +45,9 @@ if(OOMPH_HAS_OLD_TRILINOS)
     NAME TrilinosSolver_test
     SOURCES TrilinosSolver_test.cc
     LIBRARIES oomph::poisson oomph::meshes oomph::generic)
+endif()
 
+if(OOMPH_HAS_OLD_TRILINOS OR OOMPH_HAS_NEW_TRILINOS)
   oomph_add_executable(
     NAME two_d_multi_poisson
     SOURCES two_d_multi_poisson.cc
@@ -58,13 +60,26 @@ set(TEST_TARGET_DEPS driven_cavity direct_solver_test airy_cantilever
     fsi_channel_with_leaflet)
 
 if(OOMPH_HAS_OLD_TRILINOS)
-  list(APPEND TEST_TARGET_DEPS TrilinosSolver_test two_d_multi_poisson)
+  list(APPEND TEST_TARGET_DEPS TrilinosSolver_test)
+endif()
+
+if(OOMPH_HAS_OLD_TRILINOS OR OOMPH_HAS_NEW_TRILINOS)
+  list(APPEND TEST_TARGET_DEPS two_d_multi_poisson)
+endif()
+
+set(MPI_SOLVER_VERSION no_trilinos)
+if(OOMPH_HAS_OLD_TRILINOS)
+  set(MPI_SOLVER_VERSION old_trilinos)
+elseif(OOMPH_HAS_NEW_TRILINOS)
+  set(MPI_SOLVER_VERSION new_trilinos)
 endif()
 
 oomph_add_test(
   TEST_NAME mpi.solvers
   DEPENDS_ON ${TEST_TARGET_DEPS}
-  COMMAND ./validate.sh ${OOMPH_ROOT_DIR} "${OOMPH_MPI_RUN_COMMAND}"
+  COMMAND ${CMAKE_COMMAND} -E env
+          OOMPH_MPI_SOLVER_VERSION=${MPI_SOLVER_VERSION}
+          ./validate.sh ${OOMPH_ROOT_DIR} "${OOMPH_MPI_RUN_COMMAND}"
   TEST_FILES validate.sh validata multi_poisson_partition.dat)
 
 # Don't run this test alongside any other tests

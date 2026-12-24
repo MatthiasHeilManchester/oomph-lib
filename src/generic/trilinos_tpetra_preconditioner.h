@@ -35,7 +35,6 @@
 
 #include <string>
 
-#include "general_purpose_preconditioners.h"
 #include "preconditioner.h"
 #include "trilinos_tpetra_helper.h"
 
@@ -46,7 +45,7 @@ namespace oomph
 {
 
   //===========================================================================
-  /// Thin Tpetra operator adapter for selected oomph-lib preconditioners.
+  /// Thin Tpetra operator adapter for oomph-lib preconditioners.
   ///
   /// The operator represented by this class is the fixed mathematical action
   ///
@@ -59,10 +58,6 @@ namespace oomph
   /// must complete preconditioner setup before applying the adapter with a
   /// nonzero alpha.
   ///
-  /// The initial implementation deliberately accepts only
-  /// IdentityPreconditioner, MatrixBasedDiagPreconditioner and
-  /// MatrixBasedLumpedPreconditioner<CRDoubleMatrix>. In particular, it does
-  /// not alter or globalise the existing CR ILU implementation.
   //===========================================================================
   class OomphLibPreconditionerTpetraOperator
     : public Tpetra::Operator<TpetraHelper::TpetraScalar,
@@ -140,9 +135,6 @@ namespace oomph
 
   private:
 #ifdef PARANOID
-    /// Check that the supplied preconditioner is one of the supported types.
-    void validate_supported_preconditioner() const;
-
     /// Check maps and column counts before accessing multivector entries.
     void validate_application_inputs(const TpetraMultiVector& X,
                                      const TpetraMultiVector& Y) const;

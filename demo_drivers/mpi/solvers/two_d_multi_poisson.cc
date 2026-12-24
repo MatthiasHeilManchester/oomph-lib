@@ -199,11 +199,32 @@ MultiPoissonProblem<ELEMENT>::MultiPoissonProblem()
    el_pt->beta_pt() = &TanhSolnForMultiPoisson::Beta;
   }
 
- // Create a Trilinos Solver 
- TrilinosAztecOOSolver* solver_pt = new TrilinosAztecOOSolver;
+ // Create a Trilinos solver. Trilinos 16 retains the existing AztecOO
+ // implementation, while Trilinos 17 uses Belos GMRES with the same
+ // right-preconditioned oomph-lib interface.
+ IterativeLinearSolver* solver_pt=0;
+#ifdef OOMPH_HAS_OLD_TRILINOS
+ solver_pt = new TrilinosAztecOOSolver;
+#elif defined(OOMPH_HAS_NEW_TRILINOS)
+ solver_pt = new TrilinosBelosSolver;
+#endif
+
+ if (solver_pt==0)
+  {
+   std::ostringstream error_message;
+   error_message << "This test requires either TrilinosAztecOOSolver\n"
+                 << "from old (pre-17) trilinos or TrilinosBelosSolver\n"
+                 << "from new (>17) trilinos." << std::endl;
+   throw OomphLibError(error_message.str(),
+                       OOMPH_CURRENT_FUNCTION,
+                       OOMPH_EXCEPTION_LOCATION);
+  }
+
+
 // // Create oomph-lib iterative linear solver
 // GMRES<CRDoubleMatrix>* solver_pt=new GMRES<CRDoubleMatrix>;
- 
+
+ // Tweak tolerance
  solver_pt->tolerance()=1.0e-12;
 
  // Set linear solver
@@ -369,6 +390,7 @@ else
 
    oomph_info << "Using diagonal preconditioner on entire system.\n";
   }
+
  // Setup equation numbering scheme
  cout <<"Number of equations: " << assign_eqn_numbers() << std::endl; 
 
@@ -443,9 +465,18 @@ void MultiPoissonProblem<ELEMENT>::doc_solution(DocInfo& doc_info)
  snprintf(filename, sizeof(filename), "%s/iterative_solver_convergence.dat",
          doc_info.directory().c_str());
  some_file.open(filename);
+ IterativeLinearSolver* iterative_solver_pt =
+  dynamic_cast<IterativeLinearSolver*>(linear_solver_pt());
  some_file << "Number of linear solver iterations: " 
-           << dynamic_cast<TrilinosAztecOOSolver*>(
-            linear_solver_pt())->iterations() << std::endl;
+           << iterative_solver_pt->iterations() << std::endl;
+#ifdef OOMPH_HAS_NEW_TRILINOS
+ TrilinosBelosSolver* belos_solver_pt =
+  dynamic_cast<TrilinosBelosSolver*>(linear_solver_pt());
+ some_file << "Belos converged: "
+           << belos_solver_pt->converged() << std::endl;
+ some_file << "Final original-system residual: "
+           << belos_solver_pt->achieved_residual() << std::endl;
+#endif
  some_file.close();
 
  // Output solution 
@@ -545,7 +576,8 @@ int main(int argc, char* argv[])
 
  // Create the problem with 2D nine-node elements from the
  // QMultiPoissonElement family.
- MultiPoissonProblem<QMultiPoissonElement<2,3,N_FIELD> > problem;
+ MultiPoissonProblem<QMultiPoissonElement<2,3,N_FIELD> >* problem_pt =
+  new MultiPoissonProblem<QMultiPoissonElement<2,3,N_FIELD> >;
 
  // Create label for output
  DocInfo doc_info;
@@ -564,7 +596,7 @@ int main(int argc, char* argv[])
       "--use_validation_distribution"))
   {
    // Create storage for pre-determined partitioning
-   const unsigned n_element=problem.mesh_pt()->nelement();
+   const unsigned n_element=problem_pt->mesh_pt()->nelement();
    Vector<unsigned> element_partition(n_element);
 
    // Read in partitioning from disk
@@ -581,19 +613,19 @@ int main(int argc, char* argv[])
 
    // Now perform the distribution and document it
    bool report_stats=true;
-   problem.distribute(element_partition,report_stats);
+   problem_pt->distribute(element_partition,report_stats);
   }
 
  // Create new partition.
  else
   {
    // Provide storage for each element's partition number
-   const unsigned n_element=problem.mesh_pt()->nelement();
+   const unsigned n_element=problem_pt->mesh_pt()->nelement();
    Vector<unsigned> out_element_partition(n_element);
 
    // Distribute the problem
    bool report_stats=true;
-   out_element_partition=problem.distribute(report_stats);
+   out_element_partition=problem_pt->distribute(report_stats);
 
    // Write partition to disk
    std::ofstream output_file;
@@ -608,10 +640,24 @@ int main(int argc, char* argv[])
 #endif
  
  // Solve the problem
- problem.newton_solve();
+ problem_pt->newton_solve();
 
  //Output the solution
- problem.doc_solution(doc_info);
+ problem_pt->doc_solution(doc_info);
+
+ // Destroy the user-supplied preconditioner and linear solver, and then the
+ // problem, before finalizing Tpetra and Kokkos below. The problem does not
+ // own a user-supplied linear solver, so these objects require explicit
+ // cleanup.
+ IterativeLinearSolver* solver_pt=
+  dynamic_cast<IterativeLinearSolver*>(problem_pt->linear_solver_pt());
+ Preconditioner* preconditioner_pt=solver_pt->preconditioner_pt();
+ delete preconditioner_pt;
+ preconditioner_pt=0;
+ delete solver_pt;
+ solver_pt=0;
+ delete problem_pt;
+ problem_pt=0;
 
 // Finalise MPI
 #ifdef OOMPH_HAS_MPI

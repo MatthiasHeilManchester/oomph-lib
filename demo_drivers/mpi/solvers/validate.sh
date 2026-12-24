@@ -6,8 +6,19 @@ OOMPH_ROOT_DIR=$1
 # Receive the mpirun command as the second argument
 MPI_RUN_COMMAND="$2"
 
-#Set the number of tests to be checked
+# Identify the Trilinos solver selected by the build configuration.
+MPI_SOLVER_VERSION=${OOMPH_MPI_SOLVER_VERSION:-no_trilinos}
+
+# Set the number of tests to be checked
 NUM_TESTS=46
+if test "$MPI_SOLVER_VERSION" = "new_trilinos"; then
+    NUM_TESTS=55
+fi
+
+FPDIFF_DISABLED=false
+if test "$3" = "no_fpdiff"; then
+    FPDIFF_DISABLED=true
+fi
 
 # Threshold for number of iterations in comparison of convergence histories
 # for multi_poisson
@@ -15,6 +26,97 @@ NUM_TESTS=46
 # given as a whole number. Typical number of iterations for
 # two_d_multi_poisson is 10, so allow for up to a difference of 3.
 relative_tol_for_number_of_iterations=30
+
+# Concatenate the locally owned portions of the documented solution in rank
+# order. The glob also supports one-process runs and distributions with more
+# than two MPI processes.
+concatenate_solution_files()
+{
+    output_file=$1
+    : >"$output_file"
+    for solution_file in RESLT/soln0_on_proc*.dat; do
+        cat "$solution_file" >>"$output_file"
+    done
+}
+
+# Validate the convergence status and explicitly computed original-system
+# residual recorded by the MPI driver.
+check_belos_convergence()
+{
+    convergence_file=$1
+    achieved_residual=`awk '/Final original-system residual:/ {residual=$NF} END {print residual}' "$convergence_file"`
+    if grep -q "Belos converged: 1" "$convergence_file" &&
+       awk -v residual="$achieved_residual" \
+           'BEGIN {exit !(residual != "" && residual == residual && residual <= 1.0e-10)}'
+    then
+        echo "[OK] Belos convergence and original-system residual" >>validation.log
+    else
+        echo "[FAILED] Belos convergence and original-system residual" >>validation.log
+    fi
+}
+
+# Compare the documented solution with its reference solution.
+compare_solution()
+{
+    reference_file=$1
+    result_file=$2
+
+    if test "$FPDIFF_DISABLED" = "true"; then
+        echo "dummy [OK] -- Can't run fpdiff.py because we don't have python or validata" >>validation.log
+    else
+        $OOMPH_ROOT_DIR/scripts/fpdiff.py \
+            "$reference_file" \
+            "$result_file" >>validation.log
+    fi
+}
+
+# Return the iteration-history reference corresponding to the selected solver.
+get_iteration_reference()
+{
+    reference_file=$1
+
+    if test "$MPI_SOLVER_VERSION" = "new_trilinos"; then
+        reference_name=`basename "$reference_file"`
+        case "$reference_name" in
+            *.gz)
+                reference_name=${reference_name%.gz}
+                ;;
+        esac
+        echo "../validata/belos_${reference_name}.gz"
+    else
+        echo "$reference_file"
+    fi
+}
+
+# Compare only the iteration-count line because Belos also documents status
+# and residual data, which are checked separately below.
+compare_iteration_history()
+{
+    convergence_file=$1
+    reference_file=$2
+    iteration_tolerance=$3
+    iteration_file="${convergence_file}.iterations"
+
+    grep "^Number of linear solver iterations:" "$convergence_file" \
+        >"$iteration_file"
+
+    if test "$FPDIFF_DISABLED" = "true"; then
+        echo "dummy [OK] -- Can't run fpdiff.py because we don't have python or validata" >>validation.log
+    else
+        iteration_reference=`get_iteration_reference "$reference_file"`
+        $OOMPH_ROOT_DIR/scripts/fpdiff.py \
+            "$iteration_file" \
+            "$iteration_reference" \
+            "$iteration_tolerance" \
+            >>validation.log
+    fi
+
+    rm -f "$iteration_file"
+
+    if test "$MPI_SOLVER_VERSION" = "new_trilinos"; then
+        check_belos_convergence "$convergence_file"
+    fi
+}
 
 # Doc what we're using to run tests on two processors
 echo " "
@@ -47,26 +149,16 @@ if [ -f ../two_d_multi_poisson ]; then
     echo " " >>validation.log
     echo "  " $(pwd) >>validation.log
     echo " " >>validation.log
-    cat RESLT/soln0_on_proc0.dat RESLT/soln0_on_proc1.dat \
-        >multi_poisson_simple_prec_results.dat
+    concatenate_solution_files multi_poisson_simple_prec_results.dat
     cat RESLT/iterative_solver_convergence.dat > \
         simple_iterative_solver_convergence.dat
-    if test "$3" = "no_fpdiff"; then
-        echo "dummy [OK] -- Can't run fpdiff.py because we don't have python or validata" >>validation.log
-        echo "dummy [OK] -- Can't run fpdiff.py because we don't have python or validata" >>validation.log
-    else
-        # Compare results
-        $OOMPH_ROOT_DIR/scripts/fpdiff.py \
-            ../validata/multi_poisson_simple_prec_results.dat.gz \
-            multi_poisson_simple_prec_results.dat >>validation.log
-
-        #Compare number of iterations against reference data and append
-        $OOMPH_ROOT_DIR/scripts/fpdiff.py \
-            simple_iterative_solver_convergence.dat \
-            ../validata/simple_iterative_solver_convergence.dat \
-            $relative_tol_for_number_of_iterations \
-            >>validation.log
-    fi
+    compare_solution \
+        ../validata/multi_poisson_simple_prec_results.dat.gz \
+        multi_poisson_simple_prec_results.dat
+    compare_iteration_history \
+        simple_iterative_solver_convergence.dat \
+        ../validata/simple_iterative_solver_convergence.dat \
+        $relative_tol_for_number_of_iterations
 
     mv RESLT RESLT_multi_poisson_simple_prec
 
@@ -86,27 +178,17 @@ if [ -f ../two_d_multi_poisson ]; then
     echo " " >>validation.log
     echo "  " $(pwd) >>validation.log
     echo " " >>validation.log
-    cat RESLT/soln0_on_proc0.dat RESLT/soln0_on_proc1.dat \
-        >multi_poisson_two_plus_three_prec_results.dat
+    concatenate_solution_files multi_poisson_two_plus_three_prec_results.dat
     cat RESLT/iterative_solver_convergence.dat > \
         two_plus_three_iterative_solver_convergence.dat
 
-    if test "$3" = "no_fpdiff"; then
-        echo "dummy [OK] -- Can't run fpdiff.py because we don't have python or validata" >>validation.log
-        echo "dummy [OK] -- Can't run fpdiff.py because we don't have python or validata" >>validation.log
-    else
-        # Compare results
-        $OOMPH_ROOT_DIR/scripts/fpdiff.py \
-            ../validata/multi_poisson_two_plus_three_prec_results.dat.gz \
-            multi_poisson_two_plus_three_prec_results.dat >>validation.log
-
-        #Compare number of iterations against reference data and append
-        $OOMPH_ROOT_DIR/scripts/fpdiff.py \
-            two_plus_three_iterative_solver_convergence.dat \
-            ../validata/two_plus_three_iterative_solver_convergence.dat \
-            $relative_tol_for_number_of_iterations \
-            >>validation.log
-    fi
+    compare_solution \
+        ../validata/multi_poisson_two_plus_three_prec_results.dat.gz \
+        multi_poisson_two_plus_three_prec_results.dat
+    compare_iteration_history \
+        two_plus_three_iterative_solver_convergence.dat \
+        ../validata/two_plus_three_iterative_solver_convergence.dat \
+        $relative_tol_for_number_of_iterations
 
     mv RESLT RESLT_multi_poisson_two_plus_three_prec
 
@@ -127,27 +209,18 @@ if [ -f ../two_d_multi_poisson ]; then
     echo " " >>validation.log
     echo "  " $(pwd) >>validation.log
     echo " " >>validation.log
-    cat RESLT/soln0_on_proc0.dat RESLT/soln0_on_proc1.dat \
-        >multi_poisson_two_plus_three_upper_triangular_prec_results.dat
+    concatenate_solution_files \
+        multi_poisson_two_plus_three_upper_triangular_prec_results.dat
     cat RESLT/iterative_solver_convergence.dat > \
         two_plus_three_upper_triangular_iterative_solver_convergence.dat
 
-    if test "$3" = "no_fpdiff"; then
-        echo "dummy [OK] -- Can't run fpdiff.py because we don't have python or validata" >>validation.log
-        echo "dummy [OK] -- Can't run fpdiff.py because we don't have python or validata" >>validation.log
-    else
-        # Compare results
-        $OOMPH_ROOT_DIR/scripts/fpdiff.py \
-            ../validata/multi_poisson_two_plus_three_upper_triangular_prec_results.dat.gz \
-            multi_poisson_two_plus_three_upper_triangular_prec_results.dat >>validation.log
-
-        #Compare number of iterations against reference data and append
-        $OOMPH_ROOT_DIR/scripts/fpdiff.py \
-            two_plus_three_upper_triangular_iterative_solver_convergence.dat \
-            ../validata/two_plus_three_upper_triangular_iterative_solver_convergence.dat \
-            $relative_tol_for_number_of_iterations \
-            >>validation.log
-    fi
+    compare_solution \
+        ../validata/multi_poisson_two_plus_three_upper_triangular_prec_results.dat.gz \
+        multi_poisson_two_plus_three_upper_triangular_prec_results.dat
+    compare_iteration_history \
+        two_plus_three_upper_triangular_iterative_solver_convergence.dat \
+        ../validata/two_plus_three_upper_triangular_iterative_solver_convergence.dat \
+        $relative_tol_for_number_of_iterations
 
     mv RESLT RESLT_multi_poisson_two_plus_three_upper_triangular_prec
 
@@ -168,27 +241,18 @@ if [ -f ../two_d_multi_poisson ]; then
     echo " " >>validation.log
     echo "  " $(pwd) >>validation.log
     echo " " >>validation.log
-    cat RESLT/soln0_on_proc0.dat RESLT/soln0_on_proc1.dat \
-        >multi_poisson_two_plus_three_upper_triangular_with_sub_prec_results.dat
+    concatenate_solution_files \
+        multi_poisson_two_plus_three_upper_triangular_with_sub_prec_results.dat
     cat RESLT/iterative_solver_convergence.dat > \
         two_plus_three_upper_triangular_with_sub_iterative_solver_convergence.dat
 
-    if test "$3" = "no_fpdiff"; then
-        echo "dummy [OK] -- Can't run fpdiff.py because we don't have python or validata" >>validation.log
-        echo "dummy [OK] -- Can't run fpdiff.py because we don't have python or validata" >>validation.log
-    else
-        # Compare results
-        $OOMPH_ROOT_DIR/scripts/fpdiff.py \
-            ../validata/multi_poisson_two_plus_three_upper_triangular_with_sub_prec_results.dat.gz \
-            multi_poisson_two_plus_three_upper_triangular_with_sub_prec_results.dat >>validation.log
-
-        #Compare number of iterations against reference data and append
-        $OOMPH_ROOT_DIR/scripts/fpdiff.py \
-            two_plus_three_upper_triangular_with_sub_iterative_solver_convergence.dat \
-            ../validata/two_plus_three_upper_triangular_with_sub_iterative_solver_convergence.dat \
-            $relative_tol_for_number_of_iterations \
-            >>validation.log
-    fi
+    compare_solution \
+        ../validata/multi_poisson_two_plus_three_upper_triangular_with_sub_prec_results.dat.gz \
+        multi_poisson_two_plus_three_upper_triangular_with_sub_prec_results.dat
+    compare_iteration_history \
+        two_plus_three_upper_triangular_with_sub_iterative_solver_convergence.dat \
+        ../validata/two_plus_three_upper_triangular_with_sub_iterative_solver_convergence.dat \
+        $relative_tol_for_number_of_iterations
 
     mv RESLT RESLT_multi_poisson_two_plus_three_upper_triangular_with_sub_subsidiary_prec
 
@@ -207,26 +271,18 @@ if [ -f ../two_d_multi_poisson ]; then
     echo " " >>validation.log
     echo "  " $(pwd) >>validation.log
     echo " " >>validation.log
-    cat RESLT/soln0_on_proc0.dat RESLT/soln0_on_proc1.dat \
-        >multi_poisson_two_plus_three_upper_triangular_with_two_sub_prec_results.dat
+    concatenate_solution_files \
+        multi_poisson_two_plus_three_upper_triangular_with_two_sub_prec_results.dat
     cat RESLT/iterative_solver_convergence.dat > \
         two_plus_three_upper_triangular_with_two_sub_iterative_solver_convergence.dat
 
-    if test "$3" = "no_fpdiff"; then
-        echo "dummy [OK] -- Can't run fpdiff.py because we don't have python or validata" >>validation.log
-        echo "dummy [OK] -- Can't run fpdiff.py because we don't have python or validata" >>validation.log
-    else
-        # Compare results
-        $OOMPH_ROOT_DIR/scripts/fpdiff.py ../validata/multi_poisson_two_plus_three_upper_triangular_with_two_sub_prec_results.dat.gz \
-            multi_poisson_two_plus_three_upper_triangular_with_two_sub_prec_results.dat >>validation.log
-
-        #Compare number of iterations against reference data and append
-        $OOMPH_ROOT_DIR/scripts/fpdiff.py \
-            two_plus_three_upper_triangular_with_two_sub_iterative_solver_convergence.dat \
-            ../validata/two_plus_three_upper_triangular_with_two_sub_iterative_solver_convergence.dat \
-            $relative_tol_for_number_of_iterations \
-            >>validation.log
-    fi
+    compare_solution \
+        ../validata/multi_poisson_two_plus_three_upper_triangular_with_two_sub_prec_results.dat.gz \
+        multi_poisson_two_plus_three_upper_triangular_with_two_sub_prec_results.dat
+    compare_iteration_history \
+        two_plus_three_upper_triangular_with_two_sub_iterative_solver_convergence.dat \
+        ../validata/two_plus_three_upper_triangular_with_two_sub_iterative_solver_convergence.dat \
+        $relative_tol_for_number_of_iterations
 
     mv RESLT RESLT_multi_poisson_two_plus_three_upper_triangular_with_two_sub_subsidiary_prec
 
@@ -246,25 +302,17 @@ if [ -f ../two_d_multi_poisson ]; then
     echo " " >>validation.log
     echo "  " $(pwd) >>validation.log
     echo " " >>validation.log
-    cat RESLT/soln0_on_proc0.dat RESLT/soln0_on_proc1.dat \
-        >multi_poisson_two_plus_three_upper_triangular_with_replace_prec_results.dat
+    concatenate_solution_files \
+        multi_poisson_two_plus_three_upper_triangular_with_replace_prec_results.dat
     cat RESLT/iterative_solver_convergence.dat >two_plus_three_upper_triangular_with_replace_iterative_solver_convergence.dat
 
-    if test "$3" = "no_fpdiff"; then
-        echo "dummy [OK] -- Can't run fpdiff.py because we don't have python or validata" >>validation.log
-        echo "dummy [OK] -- Can't run fpdiff.py because we don't have python or validata" >>validation.log
-    else
-        # Compare results
-        $OOMPH_ROOT_DIR/scripts/fpdiff.py ../validata/multi_poisson_two_plus_three_upper_triangular_with_replace_prec_results.dat.gz \
-            multi_poisson_two_plus_three_upper_triangular_with_replace_prec_results.dat >>validation.log
-
-        #Compare number of iterations against reference data and append
-        $OOMPH_ROOT_DIR/scripts/fpdiff.py \
-            two_plus_three_upper_triangular_with_replace_iterative_solver_convergence.dat \
-            ../validata/two_plus_three_upper_triangular_with_replace_iterative_solver_convergence.dat \
-            $relative_tol_for_number_of_iterations \
-            >>validation.log
-    fi
+    compare_solution \
+        ../validata/multi_poisson_two_plus_three_upper_triangular_with_replace_prec_results.dat.gz \
+        multi_poisson_two_plus_three_upper_triangular_with_replace_prec_results.dat
+    compare_iteration_history \
+        two_plus_three_upper_triangular_with_replace_iterative_solver_convergence.dat \
+        ../validata/two_plus_three_upper_triangular_with_replace_iterative_solver_convergence.dat \
+        $relative_tol_for_number_of_iterations
 
     mv RESLT RESLT_multi_poisson_two_plus_three_upper_triangular_with_replace_subsidiary_prec
 
@@ -283,25 +331,17 @@ if [ -f ../two_d_multi_poisson ]; then
     echo " " >>validation.log
     echo "  " $(pwd) >>validation.log
     echo " " >>validation.log
-    cat RESLT/soln0_on_proc0.dat RESLT/soln0_on_proc1.dat \
-        >multi_poisson_coarse_two_plus_two_plus_one_prec_results.dat
+    concatenate_solution_files \
+        multi_poisson_coarse_two_plus_two_plus_one_prec_results.dat
     cat RESLT/iterative_solver_convergence.dat >coarse_two_plus_two_plus_one_iterative_solver_convergence.dat
 
-    if test "$3" = "no_fpdiff"; then
-        echo "dummy [OK] -- Can't run fpdiff.py because we don't have python or validata" >>validation.log
-        echo "dummy [OK] -- Can't run fpdiff.py because we don't have python or validata" >>validation.log
-    else
-        # Compare results
-        $OOMPH_ROOT_DIR/scripts/fpdiff.py ../validata/multi_poisson_coarse_two_plus_two_plus_one_prec_results.dat.gz \
-            multi_poisson_coarse_two_plus_two_plus_one_prec_results.dat >>validation.log
-
-        #Compare number of iterations against reference data and append
-        $OOMPH_ROOT_DIR/scripts/fpdiff.py \
-            coarse_two_plus_two_plus_one_iterative_solver_convergence.dat \
-            ../validata/coarse_two_plus_two_plus_one_iterative_solver_convergence.dat \
-            $relative_tol_for_number_of_iterations \
-            >>validation.log
-    fi
+    compare_solution \
+        ../validata/multi_poisson_coarse_two_plus_two_plus_one_prec_results.dat.gz \
+        multi_poisson_coarse_two_plus_two_plus_one_prec_results.dat
+    compare_iteration_history \
+        coarse_two_plus_two_plus_one_iterative_solver_convergence.dat \
+        ../validata/coarse_two_plus_two_plus_one_iterative_solver_convergence.dat \
+        $relative_tol_for_number_of_iterations
 
     mv RESLT RESLT_multi_poisson_coarse_two_plus_two_plus_one_prec
 
@@ -320,25 +360,17 @@ if [ -f ../two_d_multi_poisson ]; then
     echo " " >>validation.log
     echo "  " $(pwd) >>validation.log
     echo " " >>validation.log
-    cat RESLT/soln0_on_proc0.dat RESLT/soln0_on_proc1.dat \
-        >multi_poisson_one_plus_four_with_two_coarse_results.dat
+    concatenate_solution_files \
+        multi_poisson_one_plus_four_with_two_coarse_results.dat
     cat RESLT/iterative_solver_convergence.dat >one_plus_four_with_two_coarse_iterative_solver_convergence.dat
 
-    if test "$3" = "no_fpdiff"; then
-        echo "dummy [OK] -- Can't run fpdiff.py because we don't have python or validata" >>validation.log
-        echo "dummy [OK] -- Can't run fpdiff.py because we don't have python or validata" >>validation.log
-    else
-        # Compare results
-        $OOMPH_ROOT_DIR/scripts/fpdiff.py ../validata/multi_poisson_one_plus_four_with_two_coarse_results.dat.gz \
-            multi_poisson_one_plus_four_with_two_coarse_results.dat >>validation.log
-
-        #Compare number of iterations against reference data and append
-        $OOMPH_ROOT_DIR/scripts/fpdiff.py \
-            one_plus_four_with_two_coarse_iterative_solver_convergence.dat \
-            ../validata/one_plus_four_with_two_coarse_iterative_solver_convergence.dat.gz \
-            $relative_tol_for_number_of_iterations \
-            >>validation.log
-    fi
+    compare_solution \
+        ../validata/multi_poisson_one_plus_four_with_two_coarse_results.dat.gz \
+        multi_poisson_one_plus_four_with_two_coarse_results.dat
+    compare_iteration_history \
+        one_plus_four_with_two_coarse_iterative_solver_convergence.dat \
+        ../validata/one_plus_four_with_two_coarse_iterative_solver_convergence.dat.gz \
+        $relative_tol_for_number_of_iterations
 
     mv RESLT RESLT_multi_poisson_one_plus_four_with_two_coarse_prec
 
@@ -357,25 +389,16 @@ if [ -f ../two_d_multi_poisson ]; then
     echo " " >>validation.log
     echo "  " $(pwd) >>validation.log
     echo " " >>validation.log
-    cat RESLT/soln0_on_proc0.dat RESLT/soln0_on_proc1.dat \
-        >multi_poisson_upper_triangular_prec_results.dat
+    concatenate_solution_files multi_poisson_upper_triangular_prec_results.dat
     cat RESLT/iterative_solver_convergence.dat >upper_triangular_iterative_solver_convergence.dat
 
-    if test "$3" = "no_fpdiff"; then
-        echo "dummy [OK] -- Can't run fpdiff.py because we don't have python or validata" >>validation.log
-        echo "dummy [OK] -- Can't run fpdiff.py because we don't have python or validata" >>validation.log
-    else
-        # Compare results
-        $OOMPH_ROOT_DIR/scripts/fpdiff.py ../validata/multi_poisson_upper_triangular_prec_results.dat.gz \
-            multi_poisson_upper_triangular_prec_results.dat >>validation.log
-
-        #Compare number of iterations against reference data and append
-        $OOMPH_ROOT_DIR/scripts/fpdiff.py \
-            upper_triangular_iterative_solver_convergence.dat \
-            ../validata/upper_triangular_iterative_solver_convergence.dat \
-            $relative_tol_for_number_of_iterations \
-            >>validation.log
-    fi
+    compare_solution \
+        ../validata/multi_poisson_upper_triangular_prec_results.dat.gz \
+        multi_poisson_upper_triangular_prec_results.dat
+    compare_iteration_history \
+        upper_triangular_iterative_solver_convergence.dat \
+        ../validata/upper_triangular_iterative_solver_convergence.dat \
+        $relative_tol_for_number_of_iterations
 
     mv RESLT RESLT_multi_poisson_upper_triangular_prec
 
