@@ -46,6 +46,7 @@
 #include "Tpetra_Map.hpp"
 #include "Tpetra_MultiVector.hpp"
 #include "trilinos_tpetra_helper.h"
+#include "trilinos_tpetra_preconditioner.h"
 
 namespace oomph
 {
@@ -566,14 +567,16 @@ namespace oomph
     }
 
 
-    // hierher tmp: long term: implement preconditioning
-    if (Preconditioner_pt == 0 ||
-        dynamic_cast<IdentityPreconditioner*>(Preconditioner_pt) == 0)
+    // The preconditioner pointer is inherited from IterativeLinearSolver. It
+    // normally points to the static default IdentityPreconditioner, but the
+    // same non-owning pointer is also used when the caller supplies a
+    // matrix-based preconditioner.
+    Preconditioner* const preconditioner_pt = this->preconditioner_pt();
+    if (preconditioner_pt == 0)
     {
       solver_configuration_failed = true;
       solver_configuration_error =
-        "TrilinosBelosSolver currently supports only the identity "
-        "preconditioner; a non-identity preconditioner was supplied.";
+        "TrilinosBelosSolver requires a non-null preconditioner pointer.";
     }
 
 
@@ -636,6 +639,28 @@ namespace oomph
     // Do the solve (or try to, at least)
     try
     {
+      // Set up the oomph-lib preconditioner from the original CRDoubleMatrix
+      // before constructing its Tpetra adapter. This preserves the
+      // established setup contract: automatic setup is controlled solely by
+      // Setup_preconditioner_before_solve, while a disabled flag leaves the
+      // responsibility with the caller. The adapter does not set up or own
+      // the preconditioner.
+      if (Setup_preconditioner_before_solve)
+      {
+        const double preconditioner_setup_start =
+          TimingHelpers::timer();
+        preconditioner_pt->setup(cr_matrix_pt);
+        const double preconditioner_setup_time =
+          TimingHelpers::timer() - preconditioner_setup_start;
+        Preconditioner_setup_time = preconditioner_setup_time;
+
+        if (Doc_time)
+        {
+          oomph_info << "Time for setup of preconditioner [sec]: "
+                     << Preconditioner_setup_time << std::endl;
+        }
+      }
+
       // Time transfer to Tpetra format
       const double tpetra_transfer_start = TimingHelpers::timer();
 
@@ -684,10 +709,25 @@ namespace oomph
         Teuchos::rcp(new BelosHelper::BelosMultiVector(map, 1));
       tpetra_solution_pt->putScalar(static_cast<BelosHelper::BelosScalar>(0.0));
 
+      // Construct a thin, non-owning adapter around the already set-up
+      // oomph-lib preconditioner. The adapter is retained by the Belos
+      // LinearProblem through a Teuchos reference-counted pointer and
+      // therefore remains alive for every preconditioner application during
+      // this solve. Neither the adapter nor Belos owns the oomph-lib
+      // preconditioner; the inherited pointer may refer to the static
+      // default identity object or to a caller-owned preconditioner.
+      Teuchos::RCP<const BelosHelper::BelosOperator>
+        tpetra_preconditioner_pt =
+          Teuchos::rcp(new OomphLibPreconditionerTpetraOperator(
+            preconditioner_pt, cr_matrix_pt->distribution_pt()));
+
       // Setup Belos linear problem:
       Teuchos::RCP<BelosHelper::BelosLinearProblem> problem_pt =
         Teuchos::rcp(new BelosHelper::BelosLinearProblem(
           tpetra_matrix_pt, tpetra_solution_pt, tpetra_rhs_pt));
+      // Use right preconditioning: Belos solves A P^{-1} y = b and returns
+      // x = P^{-1} y. The adapter supplies the oomph-lib P^{-1} action.
+      problem_pt->setRightPrec(tpetra_preconditioner_pt);
       if (!problem_pt->setProblem())
       {
         throw OomphLibError(
@@ -856,9 +896,12 @@ namespace oomph
   }
 
 
-  // Resolve function (currently deliberately broken. If needed we could
-  // (would have to!) retain the Tpetra matrix between solves.
-  // Implement if there's a use case.
+  // Resolve is currently deliberately unsupported. A future implementation
+  // should retain and reuse the existing Tpetra matrix and adapter together
+  // with the already set-up oomph-lib preconditioner, rather than repeating
+  // preconditioner setup. It should preserve the native iterative-solver
+  // lifecycle and bypass setup regardless of
+  // Setup_preconditioner_before_solve.
   void TrilinosBelosSolver::resolve(const DoubleVector&, DoubleVector&)
   {
     throw OomphLibError(

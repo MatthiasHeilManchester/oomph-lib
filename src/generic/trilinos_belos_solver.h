@@ -32,8 +32,7 @@
 namespace oomph
 {
   //===========================================================================
-  /// Unpreconditioned GMRES solver using the Trilinos Tpetra and Belos
-  /// packages.
+  /// GMRES solver using the Trilinos Tpetra and Belos packages.
   //===========================================================================
   class TrilinosBelosSolver : public IterativeLinearSolver
   {
@@ -65,8 +64,10 @@ namespace oomph
                DoubleVector& result) override;
 
     /// Resolve is deliberately unsupported because this implementation does
-    /// not retain a matrix between solves. Could be implemented if/once
-    /// there's a use case.
+    /// not retain a matrix or preconditioner state between solves. A future
+    /// implementation should reuse both states, avoid repeating
+    /// preconditioner setup, preserve the native iterative-solver lifecycle,
+    /// and bypass setup regardless of Setup_preconditioner_before_solve.
     void resolve(const DoubleVector& rhs, DoubleVector& result) override;
 
     /// Number of iterations taken by the most recent solve attempt.

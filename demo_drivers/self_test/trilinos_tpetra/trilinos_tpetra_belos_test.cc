@@ -114,6 +114,20 @@ enum RowLayout
 
 
 //=======================================================================
+/// Enumerate the oomph-lib preconditioner configurations exercised by the
+/// Belos solve test. The default configuration deliberately uses the
+/// inherited static identity preconditioner; an explicitly selected identity
+/// preconditioner is not a separate test case.
+//=======================================================================
+enum PreconditionerKind
+{
+ Default_identity_preconditioner,
+ Diagonal_preconditioner,
+ Lumped_preconditioner
+};
+
+
+//=======================================================================
 /// Construct one of the test row distributions for the current communicator.
 ///
 /// The function returns the global index of the first row owned by this
@@ -206,8 +220,8 @@ void build_layout(const RowLayout& layout,
 //=======================================================================
 /// Build the distributed matrix and right-hand side used by the test.
 ///
-/// The matrix is the global tridiagonal matrix with diagonal entries equal
-/// to four and neighbouring off-diagonal entries equal to minus one. The
+/// The matrix is the global tridiagonal matrix with a prescribed diagonal
+/// entry and neighbouring off-diagonal entries equal to minus one. The
 /// column indices stored in CRDoubleMatrix are global equation numbers,
 /// rather than indices relative to the local row block. Thus rows at a
 /// process boundary contain an off-process column reference, which tests
@@ -215,7 +229,9 @@ void build_layout(const RowLayout& layout,
 ///
 /// The right-hand side is formed by applying this matrix to the known
 /// global solution x_i = i+1. A successful solve must therefore reproduce
-/// that value on every locally owning process.
+/// that value on every locally owning process. The optional diagonal value is
+/// used by the setup-lifecycle test to ensure that an explicitly reset
+/// preconditioner is applied to the changed matrix.
 ///
 /// When invalid_column is true, the first local row is instead given a
 /// column index equal to the global row count. This is one past the largest
@@ -229,7 +245,8 @@ void build_matrix(const LinearAlgebraDistribution* distribution_pt,
                   const unsigned& global_row_count,
                   const bool& invalid_column,
                   CRDoubleMatrix& matrix,
-                  DoubleVector& rhs)
+                  DoubleVector& rhs,
+                  const double& diagonal_value = 4.0)
 {
  const unsigned nrow_local = distribution_pt->nrow_local();
  const unsigned first_row = distribution_pt->first_row();
@@ -256,7 +273,7 @@ void build_matrix(const LinearAlgebraDistribution* distribution_pt,
       }
 
      column_index.push_back(static_cast<int>(global_row));
-     values.push_back(4.0);
+     values.push_back(diagonal_value);
 
      if (global_row + 1 < global_row_count)
       {
@@ -280,7 +297,7 @@ void build_matrix(const LinearAlgebraDistribution* distribution_pt,
  for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
   {
    const unsigned global_row = first_row + local_row;
-   double rhs_value = 4.0 * static_cast<double>(global_row + 1);
+   double rhs_value = diagonal_value * static_cast<double>(global_row + 1);
    if (global_row > 0)
     {
      rhs_value -= static_cast<double>(global_row);
@@ -295,12 +312,83 @@ void build_matrix(const LinearAlgebraDistribution* distribution_pt,
 
 
 //=======================================================================
+/// Check the solution, its distribution and the original-system residual.
+///
+/// The known solution x_i=i+1 is independent of the preconditioner. The
+/// residual is recomputed through the original CRDoubleMatrix rather than
+/// using Belos' convergence status alone.
+/// Returns true for passed test; false for failure.
+//=======================================================================
+bool check_solver_result(CRDoubleMatrix& matrix,
+                         const DoubleVector& rhs,
+                         const DoubleVector& result,
+                         const LinearAlgebraDistribution& distribution,
+                         const TrilinosBelosSolver& solver)
+{
+ bool passed = true;
+ if (!solver.converged() ||
+     !std::isfinite(solver.achieved_residual()) ||
+     solver.achieved_residual() > 1.0e-10)
+  {
+   passed = false;
+  }
+
+ if (!result.built() || result.distribution_pt() == 0)
+  {
+   passed = false;
+  }
+ else
+  {
+   if (*result.distribution_pt() != distribution ||
+       result.nrow() != distribution.nrow() ||
+       result.nrow_local() != distribution.nrow_local())
+    {
+     passed = false;
+    }
+
+   // Was the solve sufficiently accurate at every locally owned row?
+   for (unsigned local_row = 0; local_row < distribution.nrow_local();
+        ++local_row)
+    {
+     const unsigned global_row = distribution.first_row() + local_row;
+     const double error =
+      std::fabs(result.values_pt()[local_row] -
+                static_cast<double>(global_row + 1));
+     if (error > 1.0e-9)
+      {
+       passed = false;
+      }
+    }
+  }
+
+ // Independently compute ||b-Ax||/||b|| for the original system.
+ DoubleVector residual;
+ matrix.residual(result, rhs, residual);
+ const double residual_norm = residual.norm();
+ const double rhs_norm = rhs.norm();
+ double relative_residual = residual_norm;
+ if (rhs_norm != 0.0)
+  {
+   relative_residual = residual_norm / rhs_norm;
+  }
+ if (!std::isfinite(relative_residual) || relative_residual > 1.0e-10)
+  {
+   passed = false;
+  }
+
+ return passed;
+}
+
+
+//=======================================================================
 /// Solve one valid distributed system and verify the result on each owner.
 ///
 /// The test checks three independent aspects of the successful solve:
 ///
 /// - Belos reports convergence.
 /// - The residual reported by the oomph-lib solver is sufficiently small.
+/// - An independently recomputed original-system residual is sufficiently
+///   small.
 /// - Every locally stored solution value agrees with the known global
 ///   solution x_i = i+1, using the local-to-global row offset to identify
 ///   the expected value.
@@ -314,6 +402,7 @@ void build_matrix(const LinearAlgebraDistribution* distribution_pt,
 //=======================================================================
 bool test_solver_for_valid_layout(const RowLayout& layout,
                                   const OomphCommunicator* communicator_pt,
+                                  const PreconditionerKind& preconditioner_kind,
                                   const std::string& test_name)
 {
  unsigned first_row = 0;
@@ -339,28 +428,24 @@ bool test_solver_for_valid_layout(const RowLayout& layout,
  TrilinosBelosSolver solver;
  solver.tolerance() = 1.0e-12;
  solver.max_iter() = 20;
+ MatrixBasedDiagPreconditioner diagonal_preconditioner;
+ MatrixBasedLumpedPreconditioner<CRDoubleMatrix> lumped_preconditioner;
+ if (preconditioner_kind == Diagonal_preconditioner)
+  {
+   solver.preconditioner_pt() = &diagonal_preconditioner;
+  }
+ else if (preconditioner_kind == Lumped_preconditioner)
+  {
+   solver.preconditioner_pt() = &lumped_preconditioner;
+  }
 
  // This solve is supposed to work, so it shouldn't throw!
  bool local_success = true;
  try
   {
    solver.solve(&matrix, rhs, result);
-   if (!solver.converged() || solver.achieved_residual() > 1.0e-10)
-    {
-     local_success = false;
-    }
-   // Was the solve sufficiently accurate?
-   for (unsigned local_row = 0; local_row < local_row_count; ++local_row)
-    {
-     const unsigned global_row = first_row + local_row;
-     const double error =
-      std::fabs(result.values_pt()[local_row] -
-                static_cast<double>(global_row + 1));
-     if (error > 1.0e-9)
-      {
-       local_success = false;
-      }
-    }
+   local_success =
+    check_solver_result(matrix, rhs, result, distribution, solver);
   }
  // If there's something to catch, we've failed miserably even though
  // we shouldn't have.
@@ -373,6 +458,147 @@ bool test_solver_for_valid_layout(const RowLayout& layout,
 
  // Reconcile test outcome between processors
  return collective_test_result(local_success, communicator_pt, test_name);
+}
+
+
+//=======================================================================
+/// Exercise representative preconditioner setup and adapter lifetimes.
+///
+/// The first solve uses automatic setup. The unchanged matrix is then solved
+/// again, followed by a solve with automatic setup disabled after an explicit
+/// setup. Finally, a changed matrix is explicitly supplied to the same
+/// preconditioner before the solve. Each call constructs a fresh Belos
+/// problem and adapter, while the oomph-lib preconditioner remains
+/// caller-owned throughout.
+/// Returns true for passed test; false for failure.
+//=======================================================================
+bool test_preconditioner_setup_lifecycle(
+ const OomphCommunicator* communicator_pt)
+{
+ unsigned first_row = 0;
+ unsigned local_row_count = 0;
+ unsigned global_row_count = 0;
+ build_layout(Uneven_blocks,
+              communicator_pt,
+              first_row,
+              local_row_count,
+              global_row_count);
+
+ LinearAlgebraDistribution distribution(
+  communicator_pt, first_row, local_row_count, global_row_count);
+
+ CRDoubleMatrix matrix;
+ DoubleVector rhs;
+ build_matrix(&distribution, global_row_count, false, matrix, rhs);
+
+ MatrixBasedDiagPreconditioner diagonal_preconditioner;
+ TrilinosBelosSolver solver;
+ solver.tolerance() = 1.0e-12;
+ solver.max_iter() = 20;
+ solver.preconditioner_pt() = &diagonal_preconditioner;
+
+ bool local_success = true;
+ try
+  {
+   // Automatic setup is enabled by default.
+   DoubleVector result;
+   solver.solve(&matrix, rhs, result);
+   if (!check_solver_result(matrix, rhs, result, distribution, solver))
+    {
+     local_success = false;
+    }
+
+   // A repeated solve with the unchanged matrix must replace the temporary
+   // Tpetra problem and adapter without retaining stale state.
+   DoubleVector repeated_result;
+   solver.solve(&matrix, rhs, repeated_result);
+   if (!check_solver_result(
+        matrix, rhs, repeated_result, distribution, solver))
+    {
+     local_success = false;
+    }
+
+   // With automatic setup disabled, the caller explicitly prepares the
+   // non-owning preconditioner before the solve.
+   solver.disable_setup_preconditioner_before_solve();
+   solver.preconditioner_pt()->setup(&matrix);
+   DoubleVector manually_setup_result;
+   solver.solve(&matrix, rhs, manually_setup_result);
+   if (!check_solver_result(
+        matrix, rhs, manually_setup_result, distribution, solver))
+    {
+     local_success = false;
+    }
+
+   // Rebuild the matrix with a different diagonal and explicitly reset the
+   // preconditioner. This verifies that a new adapter uses the new
+   // preconditioner state when automatic setup remains disabled.
+   CRDoubleMatrix changed_matrix;
+   DoubleVector changed_rhs;
+   build_matrix(&distribution,
+                global_row_count,
+                false,
+                changed_matrix,
+                changed_rhs,
+                5.0);
+   solver.preconditioner_pt()->setup(&changed_matrix);
+   DoubleVector changed_result;
+   solver.solve(&changed_matrix, changed_rhs, changed_result);
+   if (!check_solver_result(
+        changed_matrix, changed_rhs, changed_result, distribution, solver))
+    {
+     local_success = false;
+    }
+  }
+ catch (const std::exception& error)
+  {
+   local_success = false;
+   oomph_info << "Unexpected setup-lifecycle exception: " << error.what()
+              << std::endl;
+  }
+
+ return collective_test_result(
+  local_success, communicator_pt, "Belos preconditioner setup lifecycle");
+}
+
+
+//=======================================================================
+/// Run one row-layout test with all supported Belos preconditioner choices.
+///
+/// The first case uses the solver's default static identity preconditioner.
+/// The other two cases select the matrix-based diagonal and lumped
+/// preconditioners through the inherited non-owning pointer interface.
+/// Returns true for passed test; false for failure.
+//=======================================================================
+bool test_solver_configurations_for_layout(
+ const RowLayout& layout,
+ const OomphCommunicator* communicator_pt,
+ const std::string& layout_test_name)
+{
+ std::string test_name = layout_test_name;
+ test_name += " with default identity preconditioner";
+ bool passed = test_solver_for_valid_layout(layout,
+                                            communicator_pt,
+                                            Default_identity_preconditioner,
+                                            test_name);
+
+ if (passed)
+  {
+   test_name = layout_test_name;
+   test_name += " with diagonal preconditioner";
+   passed = test_solver_for_valid_layout(
+    layout, communicator_pt, Diagonal_preconditioner, test_name);
+  }
+
+ if (passed)
+  {
+   test_name = layout_test_name;
+   test_name += " with lumped preconditioner";
+   passed = test_solver_for_valid_layout(
+    layout, communicator_pt, Lumped_preconditioner, test_name);
+  }
+
+ return passed;
 }
 
 
@@ -529,14 +755,18 @@ bool test_mismatched_distribution(
 
 
 //===start_of_main========================================================
-/// Test distributed, unpreconditioned Tpetra/Belos GMRES.
+/// Test distributed, right-preconditioned Tpetra/Belos GMRES.
 ///
 /// The test is run with one, two, three and four MPI processes by the
-/// accompanying validation script. With one process it checks the uneven
-/// layout in its serial form. With multiple processes it additionally
-/// checks the even and uneven non-zero row layouts, leading and trailing
-/// zero-row ranks, and with at least three processes it checks an interior
-/// zero-row rank.
+/// accompanying validation script. Each row layout is exercised with the
+/// default identity, diagonal and lumped preconditioners. With one process
+/// the uneven layout checks the serial path. With multiple processes the
+/// tests additionally cover even and uneven non-zero row layouts, leading
+/// and trailing zero-row ranks, and, with at least three processes, an
+/// interior zero-row rank.
+///
+/// A focused setup-lifecycle test also covers repeated solves, automatic
+/// setup, caller-managed setup and explicit setup after a matrix change.
 ///
 /// In PARANOID builds, after the successful solves, the test also checks
 /// collective rejection of an invalid global matrix column and of a
@@ -569,29 +799,33 @@ int main(int argc, char* argv[])
  bool test_passed = true;
  try
   {
-   test_passed = test_solver_for_valid_layout(
+   test_passed = test_solver_configurations_for_layout(
     Uneven_blocks, communicator_pt, "uneven distributed solve");
 
    if (test_passed)
     {
-     test_passed = test_solver_for_valid_layout(
+     test_passed = test_solver_configurations_for_layout(
       Even_blocks, communicator_pt, "even distributed solve");
     }
    
    if (test_passed && communicator_pt->nproc() >= 2)
     {
-     test_passed = test_solver_for_valid_layout(
+     test_passed = test_solver_configurations_for_layout(
       Leading_empty_block, communicator_pt, "leading zero-row solve");
     }
    if (test_passed && communicator_pt->nproc() >= 2)
     {
-     test_passed = test_solver_for_valid_layout(
+     test_passed = test_solver_configurations_for_layout(
       Trailing_empty_block, communicator_pt, "trailing zero-row solve");
     }
    if (test_passed && communicator_pt->nproc() >= 3)
     {
-     test_passed = test_solver_for_valid_layout(
+     test_passed = test_solver_configurations_for_layout(
       Interior_empty_block, communicator_pt, "interior zero-row solve");
+    }
+   if (test_passed)
+    {
+     test_passed = test_preconditioner_setup_lifecycle(communicator_pt);
     }
 #ifdef PARANOID
    // These tests exercise defensive validation, which is enabled only in
