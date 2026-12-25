@@ -33,7 +33,6 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
-#include <vector>
 
 #include "generic.h"
 
@@ -342,6 +341,38 @@ namespace TestHelper
 
 
   //===========================================================================
+  /// Build a diagonal-only matrix with independently prescribed diagonal
+  /// entries.
+  ///
+  /// Row g contains only A(g,g) = diagonal_offset + g. Removing the stored
+  /// off-diagonal entries changes the matrix sparsity while leaving the
+  /// diagonal action independently predictable.
+  //===========================================================================
+  void build_diagonal_only_matrix(
+    const LinearAlgebraDistribution& distribution,
+    CRDoubleMatrix& matrix,
+    const double& diagonal_offset)
+  {
+    Vector<double> values;
+    Vector<int> column_index;
+    Vector<int> row_start(distribution.nrow_local() + 1);
+    row_start[0] = 0;
+
+    for (unsigned local_row = 0; local_row < distribution.nrow_local();
+         ++local_row)
+    {
+      const unsigned global_row = distribution.first_row() + local_row;
+      column_index.push_back(static_cast<int>(global_row));
+      values.push_back(diagonal_offset + static_cast<double>(global_row));
+      row_start[local_row + 1] = static_cast<int>(values.size());
+    }
+
+    matrix.build(
+      &distribution, Nrow, values, column_index, row_start);
+  }
+
+
+  //===========================================================================
   /// Return the independently known scalar factor of one preconditioner action.
   //===========================================================================
   double action_factor(const ActionKind& action, const unsigned& global_row)
@@ -415,14 +446,186 @@ namespace TestHelper
 
 
   //===========================================================================
+  /// Check an oomph-lib vector against independently calculated local values.
+  ///
+  /// The finite-value checks are unconditional so that NaN and infinity can
+  /// never pass through the ordinary floating-point comparison accidentally.
+  /// The distribution comparison also checks the global size, communicator,
+  /// local ownership and serial/distributed mode.
+  /// Returns true for success; false for failure.
+  //===========================================================================
+  bool check_oomph_vector(const DoubleVector& vector,
+                          const LinearAlgebraDistribution& expected_distribution,
+                          const Vector<double>& expected_values,
+                          const std::string& description)
+  {
+    bool passed = true;
+    if (!vector.built())
+    {
+      passed = false;
+    }
+    else if (vector.distribution_pt() == 0 ||
+             !vector.distribution_pt()->built() ||
+             *vector.distribution_pt() != expected_distribution)
+    {
+      passed = false;
+    }
+    else if (vector.nrow() != expected_distribution.nrow() ||
+             vector.nrow_local() != expected_values.size())
+    {
+      passed = false;
+    }
+    else
+    {
+      for (unsigned local_index = 0; local_index < vector.nrow_local();
+           ++local_index)
+      {
+        const double actual = vector.values_pt()[local_index];
+        const double expected = expected_values[local_index];
+        if (!std::isfinite(actual) || !std::isfinite(expected) ||
+            std::fabs(actual - expected) > Tolerance)
+        {
+          passed = false;
+        }
+      }
+    }
+
+    if (!passed)
+    {
+      oomph_info << "Incorrect oomph-lib Ifpack2 result: " << description
+                 << std::endl;
+    }
+    return passed;
+  }
+
+
+  //===========================================================================
+  /// Apply an Ifpack2 wrapper and compare against z_i = r_i / A_ii.
+  ///
+  /// The input values are retained independently to verify that the wrapper
+  /// does not modify its const input. The output starts prebuilt and contains
+  /// NaNs, so a correct solve must construct the required result distribution
+  /// and overwrite every locally owned entry, including the zero-row case.
+  /// Returns true for success; false for failure.
+  //===========================================================================
+  bool check_ifpack2_application(
+    TrilinosIfpack2Preconditioner& preconditioner,
+    const LinearAlgebraDistribution& distribution,
+    const double& diagonal_offset,
+    const std::string& description)
+  {
+    const double input_seed = 0.85;
+    DoubleVector input(&distribution, 0.0);
+    Vector<double> original_input(distribution.nrow_local(), 0.0);
+    Vector<double> expected(distribution.nrow_local(), 0.0);
+    for (unsigned local_index = 0; local_index < distribution.nrow_local();
+         ++local_index)
+    {
+      const unsigned global_row = distribution.first_row() + local_index;
+      const double input_value = TestHelper::input_value(
+        global_row, 0, input_seed);
+      input.values_pt()[local_index] = input_value;
+      original_input[local_index] = input_value;
+      expected[local_index] =
+        input_value / (diagonal_offset + static_cast<double>(global_row));
+    }
+
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    DoubleVector output(&distribution, nan);
+    preconditioner.preconditioner_solve(input, output);
+
+    bool passed =
+      check_oomph_vector(output, distribution, expected, description);
+    for (unsigned local_index = 0; local_index < distribution.nrow_local();
+         ++local_index)
+    {
+      const double actual_input = input.values_pt()[local_index];
+      if (!std::isfinite(actual_input) ||
+          std::fabs(actual_input - original_input[local_index]) > Tolerance)
+      {
+        passed = false;
+      }
+    }
+
+    DoubleVector repeated_output;
+    preconditioner.preconditioner_solve(input, repeated_output);
+    passed = check_oomph_vector(
+               repeated_output,
+               distribution,
+               expected,
+               description + " repeated application") &&
+             passed;
+
+    return passed;
+  }
+
+
+  //===========================================================================
+  /// Exercise the complete Ifpack2 diagonal setup and application lifecycle.
+  ///
+  /// The matrix is first set up and applied, then set up again without
+  /// changing its values. Its diagonal values are subsequently changed in
+  /// place and the sparsity is finally changed by replacing the matrix with a
+  /// diagonal-only representation. Each setup must rebuild the Tpetra and
+  /// Ifpack2 state from the current matrix.
+  /// Returns true for success; false for failure.
+  //===========================================================================
+  bool test_ifpack2_preconditioner(
+    const LinearAlgebraDistribution& distribution)
+  {
+    CRDoubleMatrix matrix;
+    build_reference_matrix(distribution, matrix);
+
+    TrilinosIfpack2Preconditioner preconditioner;
+    preconditioner.setup(&matrix);
+    bool passed = check_ifpack2_application(
+      preconditioner, distribution, 2.0, "Ifpack2 initial setup");
+
+    preconditioner.setup(&matrix);
+    passed = check_ifpack2_application(
+               preconditioner,
+               distribution,
+               2.0,
+               "Ifpack2 repeated setup with unchanged matrix") &&
+             passed;
+
+    for (unsigned local_row = 0; local_row < distribution.nrow_local();
+         ++local_row)
+    {
+      const unsigned global_row = distribution.first_row() + local_row;
+      matrix.value()[2 * local_row] = 3.0 + static_cast<double>(global_row);
+    }
+    preconditioner.setup(&matrix);
+    passed = check_ifpack2_application(
+               preconditioner,
+               distribution,
+               3.0,
+               "Ifpack2 setup after diagonal change") &&
+             passed;
+
+    CRDoubleMatrix diagonal_only_matrix;
+    build_diagonal_only_matrix(distribution, diagonal_only_matrix, 4.0);
+    preconditioner.setup(&diagonal_only_matrix);
+    passed = check_ifpack2_application(
+               preconditioner,
+               distribution,
+               4.0,
+               "Ifpack2 setup after sparsity change") &&
+             passed;
+
+    return passed;
+  }
+
+
+  //===========================================================================
   /// Construct global expected values for one independent preconditioner
   /// action.
   //===========================================================================
-  std::vector<double> expected_action(const ActionKind& action,
-                                      const unsigned& n_vector,
-                                      const double& seed)
+  Vector<double> expected_action(const ActionKind& action,
+                                 const unsigned& n_vector,
+                                 const double& seed)
   {
-    std::vector<double> expected(Nrow * n_vector, 0.0);
+    Vector<double> expected(Nrow * n_vector, 0.0);
     for (unsigned column = 0; column < n_vector; ++column)
     {
       for (unsigned global_row = 0; global_row < Nrow; ++global_row)
@@ -444,7 +647,7 @@ namespace TestHelper
     const OomphLibPreconditionerTpetraOperator::TpetraMultiVector& multivector,
     const Teuchos::RCP<const OomphLibPreconditionerTpetraOperator::TpetraMap>&
       expected_map_pt,
-    const std::vector<double>& expected_values,
+    const Vector<double>& expected_values,
     const unsigned& n_vector,
     const std::string& description)
   {
@@ -713,7 +916,7 @@ namespace TestHelper
                     static_cast<TpetraHelper::TpetraScalar>(alpha),
                     static_cast<TpetraHelper::TpetraScalar>(beta));
 
-      std::vector<double> expected(Nrow, 0.0);
+      Vector<double> expected(Nrow, 0.0);
       for (unsigned global_row = 0; global_row < Nrow; ++global_row)
       {
         expected[global_row] =
@@ -739,7 +942,7 @@ namespace TestHelper
       fill_nan(X);
       fill_nan(Y);
       adapter.apply(X, Y, Teuchos::NO_TRANS, zero, zero);
-      std::vector<double> expected(Nrow, 0.0);
+      Vector<double> expected(Nrow, 0.0);
       passed = check_multivector(
                  Y,
                  map_pt,
@@ -765,7 +968,7 @@ namespace TestHelper
                     zero,
                     static_cast<TpetraHelper::TpetraScalar>(beta));
 
-      std::vector<double> expected(Nrow, 0.0);
+      Vector<double> expected(Nrow, 0.0);
       for (unsigned global_row = 0; global_row < Nrow; ++global_row)
       {
         expected[global_row] =
@@ -812,7 +1015,7 @@ namespace TestHelper
                     static_cast<TpetraHelper::TpetraScalar>(alpha),
                     static_cast<TpetraHelper::TpetraScalar>(beta));
 
-      std::vector<double> expected(2 * Nrow, 0.0);
+      Vector<double> expected(2 * Nrow, 0.0);
       for (unsigned column = 0; column < 2; ++column)
       {
         for (unsigned global_row = 0; global_row < Nrow; ++global_row)
@@ -895,7 +1098,7 @@ namespace TestHelper
       adapter.apply(
         combined_input, combined_result, Teuchos::NO_TRANS, one, zero);
 
-      std::vector<double> expected(Nrow, 0.0);
+      Vector<double> expected(Nrow, 0.0);
       for (unsigned global_row = 0; global_row < Nrow; ++global_row)
       {
         const double combined_value =
@@ -1126,7 +1329,7 @@ namespace TestHelper
                   Teuchos::NO_TRANS,
                   static_cast<TpetraHelper::TpetraScalar>(0.0),
                   static_cast<TpetraHelper::TpetraScalar>(0.0));
-    std::vector<double> expected(Nrow, 0.0);
+    Vector<double> expected(Nrow, 0.0);
     bool passed = check_map_ownership(
       map_pt, distribution, "alpha=0 without preconditioner setup");
     passed = check_multivector(
@@ -1255,6 +1458,11 @@ int main(int argc, char** argv)
         diagonal_passed, communicator_pt, "diagonal adapter");
       all_tests_passed = diagonal_passed && all_tests_passed;
 
+      bool ifpack2_passed = test_ifpack2_preconditioner(distribution);
+      ifpack2_passed = collective_test_result(
+        ifpack2_passed, communicator_pt, "Ifpack2 diagonal preconditioner");
+      all_tests_passed = ifpack2_passed && all_tests_passed;
+
       bool lumped_passed =
         test_preconditioner<MatrixBasedLumpedPreconditioner<CRDoubleMatrix>>(
           Lumped_action, "lumped", communicator_pt, distribution);
@@ -1272,6 +1480,8 @@ int main(int argc, char** argv)
     }
 
     oomph_info << "Test for Tpetra preconditioner operator passed"
+               << std::endl;
+    oomph_info << "Test for Ifpack2 diagonal preconditioner passed"
                << std::endl;
     MPI_Helpers::finalize();
     return 0;

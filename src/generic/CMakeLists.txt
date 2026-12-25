@@ -227,9 +227,9 @@ endif()
 
 if(OOMPH_HAS_NEW_TRILINOS)
   list(APPEND HEADERS trilinos_belos_solver.h trilinos_tpetra_helper.h
-       trilinos_tpetra_preconditioner.h)
+       trilinos_tpetra_preconditioner.h trilinos_ifpack2_preconditioner.h)
   list(APPEND SOURCES trilinos_belos_solver.cc trilinos_tpetra_helper.cc
-       trilinos_tpetra_preconditioner.cc)
+       trilinos_tpetra_preconditioner.cc trilinos_ifpack2_preconditioner.cc)
 endif()
 
 if(OOMPH_HAS_MUMPS)
@@ -341,6 +341,7 @@ elseif(OOMPH_HAS_NEW_TRILINOS)
             $<TARGET_PROPERTY:Kokkos::all_libs,INTERFACE_INCLUDE_DIRECTORIES>)
   set_source_files_properties(
     trilinos_belos_solver.cc trilinos_tpetra_preconditioner.cc
+    trilinos_ifpack2_preconditioner.cc
     PROPERTIES COMPILE_DEFINITIONS KOKKOS_DEPENDENCE)
 endif()
 

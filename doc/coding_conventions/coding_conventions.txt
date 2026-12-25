@@ -618,9 +618,37 @@ described above.
   \endcode
   In addition to being easier to read, this also helps with debugging code
   because you now have access to a variable that contains the result of
-  the expression. 
+  the expression.
 
 
+\subsection loop_bounds Loop bounds
+- If a loop bound is determined by a (member-)function call and is known to
+  remain constant throughout the loop, evaluate it once before
+  entering the loop and store it in a suitably named (ideally \c const)
+  variable. Do not repeatedly invoke functions such as \c size(), \c nrow()
+  etc. in loop conditions when their results are
+  invariant. This makes the invariant explicit and avoids unnecessary
+  function calls. If the loop bound is intended to change during
+  iteration, reevaluating it in the loop condition is obviously fine.
+
+  So if \c x is a \c Vector use
+  \code
+  const unsigned n=x.size();
+  for (unsigned i=0; i<n; i++)
+   {
+    x[i] = ...
+   }
+  \endcode
+  rather than
+  \code
+  for (unsigned i=0; i<x.size(); i++)
+   {
+    x[i] = ...
+   }   
+  \endcode
+  If you wish, use \c ++i; it is (marginally) better, but we
+  don't use it very consistently...
+  
  \subsection inlining Inlining
  - Inline all simple set/get functions by placing them into the *.h
    file.

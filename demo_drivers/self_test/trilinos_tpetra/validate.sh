@@ -8,9 +8,10 @@ MPI_VARIABLENP_RUN_COMMAND="$2"
 
 # Set the number of validation groups whose successful completion is checked
 # by validate_ok_count below. The prerequisite group, distributed Belos solve
-# group, distributed matrix-vector product group and preconditioner adapter
-# group each contribute one OK entry to the validation log.
-NUM_TESTS=4
+# group, distributed matrix-vector product group, preconditioner adapter group
+# and direct Ifpack2 diagonal wrapper group each contribute one OK entry to the
+# validation log.
+NUM_TESTS=5
 
 # Doc what we're using to run tests on two processors
 echo " " 
@@ -152,6 +153,22 @@ if [ $npreconditioner -eq 4 ]; then
         >> validation.log
 else
     echo "   [FAILED] -- only "$npreconditioner" Tpetra preconditioner adapter \
+sub-tests passed." >> validation.log
+fi
+
+#----------------------------------------------------------------------
+
+# The same executable also applies the Trilinos 17 Ifpack2 diagonal wrapper
+# directly through the established oomph-lib Preconditioner interface. This
+# covers independent mathematical references, repeated setup/application,
+# changed values, changed sparsity and zero-row ownership.
+nifpack2=`cat OUTPUT_PRECONDITIONER_np* 2>/dev/null | \
+    grep -c "Test for Ifpack2 diagonal preconditioner passed"`
+if [ $nifpack2 -eq 4 ]; then
+    echo "   [OK] -- 4 Ifpack2 diagonal preconditioner sub-tests passed" \
+        >> validation.log
+else
+    echo "   [FAILED] -- only "$nifpack2" Ifpack2 diagonal preconditioner \
 sub-tests passed." >> validation.log
 fi
 
