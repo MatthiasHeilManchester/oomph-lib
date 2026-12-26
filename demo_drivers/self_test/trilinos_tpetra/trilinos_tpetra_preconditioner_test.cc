@@ -301,6 +301,22 @@ namespace TestHelper
       communicator_pt, first_row, local_row_count, global_row_count);
   }
 
+  //===========================================================================
+  /// Return the input value used by the independent preconditioner oracles.
+  //===========================================================================
+  double input_value(const unsigned& global_row,
+                     const unsigned& column,
+                     const double& seed);
+
+  //===========================================================================
+  /// Check an oomph-lib vector against independently calculated values.
+  //===========================================================================
+  bool check_oomph_vector(
+    const DoubleVector& vector,
+    const LinearAlgebraDistribution& expected_distribution,
+    const Vector<double>& expected_values,
+    const std::string& description);
+
 
   //===========================================================================
   /// Build the small distributed CR matrix used to set up every preconditioner.
@@ -319,11 +335,11 @@ namespace TestHelper
   {
     Vector<double> values;
     Vector<int> column_index;
-    Vector<int> row_start(distribution.nrow_local() + 1);
+    const unsigned nrow_local = distribution.nrow_local();
+    Vector<int> row_start(nrow_local + 1);
     row_start[0] = 0;
 
-    for (unsigned local_row = 0; local_row < distribution.nrow_local();
-         ++local_row)
+    for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
     {
       const unsigned global_row = distribution.first_row() + local_row;
       const unsigned off_diagonal_column = (global_row + 1) % Nrow;
@@ -355,11 +371,11 @@ namespace TestHelper
   {
     Vector<double> values;
     Vector<int> column_index;
-    Vector<int> row_start(distribution.nrow_local() + 1);
+    const unsigned nrow_local = distribution.nrow_local();
+    Vector<int> row_start(nrow_local + 1);
     row_start[0] = 0;
 
-    for (unsigned local_row = 0; local_row < distribution.nrow_local();
-         ++local_row)
+    for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
     {
       const unsigned global_row = distribution.first_row() + local_row;
       column_index.push_back(static_cast<int>(global_row));
@@ -369,6 +385,578 @@ namespace TestHelper
 
     matrix.build(
       &distribution, Nrow, values, column_index, row_start);
+  }
+
+  //===========================================================================
+  /// Build a diagonal matrix with explicitly stored zero off-diagonal entries.
+  ///
+  /// The zero entries change the sparsity graph without changing the
+  /// mathematical matrix. This is useful for checking that an explicit setup
+  /// rebuilds Ifpack2 symbolic data rather than retaining the graph from the
+  /// previous matrix.
+  //===========================================================================
+  void build_diagonal_with_explicit_zero_entries(
+    const LinearAlgebraDistribution& distribution,
+    CRDoubleMatrix& matrix,
+    const double& diagonal_offset)
+  {
+    Vector<double> values;
+    Vector<int> column_index;
+    const unsigned nrow_local = distribution.nrow_local();
+    Vector<int> row_start(nrow_local + 1);
+    row_start[0] = 0;
+
+    for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
+    {
+      const unsigned global_row = distribution.first_row() + local_row;
+      const unsigned zero_column = (global_row + 1) % Nrow;
+      column_index.push_back(static_cast<int>(global_row));
+      values.push_back(diagonal_offset + static_cast<double>(global_row));
+      column_index.push_back(static_cast<int>(zero_column));
+      values.push_back(0.0);
+      row_start[local_row + 1] = static_cast<int>(values.size());
+    }
+
+    matrix.build(
+      &distribution, Nrow, values, column_index, row_start);
+  }
+
+  //===========================================================================
+  /// Build a block-lower-triangular matrix local to each MPI process.
+  ///
+  /// Every owned row contains its diagonal and, except for the first local
+  /// row, one coupling to the preceding locally owned row. There are no
+  /// off-process couplings. Consequently RILUK with level zero and ILUT with
+  /// their original sparsity pattern both have an independently calculable
+  /// forward-substitution action, including for uneven distributions and
+  /// ranks with zero rows.
+  //===========================================================================
+  void build_local_lower_triangular_matrix(
+    const LinearAlgebraDistribution& distribution,
+    CRDoubleMatrix& matrix,
+    const double& diagonal_offset,
+    const double& lower_value)
+  {
+    Vector<double> values;
+    Vector<int> column_index;
+    const unsigned nrow_local = distribution.nrow_local();
+    Vector<int> row_start(nrow_local + 1);
+    row_start[0] = 0;
+
+    for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
+    {
+      const unsigned global_row = distribution.first_row() + local_row;
+      if (local_row > 0)
+      {
+        const unsigned preceding_global_row = global_row - 1;
+        column_index.push_back(static_cast<int>(preceding_global_row));
+        values.push_back(lower_value);
+      }
+      column_index.push_back(static_cast<int>(global_row));
+      values.push_back(diagonal_offset + static_cast<double>(global_row));
+      row_start[local_row + 1] = static_cast<int>(values.size());
+    }
+
+    matrix.build(
+      &distribution, Nrow, values, column_index, row_start);
+  }
+
+  //===========================================================================
+  /// Return the reference relaxation factor for one diagonal entry.
+  ///
+  /// For a diagonal matrix, Richardson and damped Jacobi have the scalar
+  /// recurrence
+  ///
+  ///   x_(k+1) = (1-w) x_k + w r / A_ii.
+  ///
+  /// Forward Gauss-Seidel has the same recurrence on this matrix. A symmetric
+  /// Gauss-Seidel sweep consists of a forward and a backward sweep, so it
+  /// applies the same scalar recurrence twice per requested sweep.
+  //===========================================================================
+  double relaxation_reference_factor(
+    const TrilinosIfpack2Preconditioner::Ifpack2_preconditioner_types& type,
+    const double& diagonal,
+    const double& damping_factor,
+    const unsigned& sweeps)
+  {
+    unsigned n_scalar_sweeps = sweeps;
+    if (type == TrilinosIfpack2Preconditioner::Symmetric_Gauss_Seidel)
+    {
+      n_scalar_sweeps = 2 * sweeps;
+    }
+
+    double factor = 0.0;
+    for (unsigned sweep = 0; sweep < n_scalar_sweeps; ++sweep)
+    {
+      if (type == TrilinosIfpack2Preconditioner::Richardson)
+      {
+        factor = (1.0 - damping_factor * diagonal) * factor +
+                 damping_factor;
+      }
+      else
+      {
+        factor = (1.0 - damping_factor) * factor +
+                 damping_factor / diagonal;
+      }
+    }
+    return factor;
+  }
+
+  //===========================================================================
+  /// Check one relaxation algorithm against its diagonal-matrix recurrence.
+  ///
+  /// The individual checks are deliberately kept in this one test so that
+  /// every relaxation method is exercised through exactly the same lifecycle.
+  ///
+  /// Returns true for success; false for failure.
+  //===========================================================================
+  bool test_ifpack2_relaxation(
+    const LinearAlgebraDistribution& distribution,
+    const TrilinosIfpack2Preconditioner::Ifpack2_preconditioner_types& type,
+    const std::string& description)
+  {
+    // Test 1: Construct the baseline distributed diagonal problem and set
+    // up the selected relaxation method. Every global row has a different
+    // diagonal value, so the expected action is sensitive to the row number.
+    // Two sweeps, damping 0.5 and a zero starting solution are deliberately
+    // selected so that the reference action exercises the configured
+    // relaxation recurrence rather than a trivial one-step division.
+    const double damping_factor = 0.5;
+    const unsigned sweeps = 2;
+    const double input_seed = 0.85;
+    CRDoubleMatrix matrix;
+    build_diagonal_only_matrix(distribution, matrix, 2.0);
+
+    TrilinosIfpack2Preconditioner preconditioner;
+    if (type == TrilinosIfpack2Preconditioner::Richardson)
+    {
+      preconditioner.set_preconditioner_richardson();
+    }
+    else if (type == TrilinosIfpack2Preconditioner::Jacobi)
+    {
+      preconditioner.set_preconditioner_jacobi();
+    }
+    else if (type == TrilinosIfpack2Preconditioner::Forward_Gauss_Seidel)
+    {
+      preconditioner.set_preconditioner_forward_gauss_seidel();
+    }
+    else
+    {
+      preconditioner.set_preconditioner_symmetric_gauss_seidel();
+    }
+    preconditioner.relaxation_damping_factor() = damping_factor;
+    preconditioner.relaxation_sweeps() = sweeps;
+    preconditioner.enable_relaxation_zero_starting_solution();
+    preconditioner.setup(&matrix);
+
+    DoubleVector input(&distribution, 0.0);
+    const unsigned nrow_local = distribution.nrow_local();
+    Vector<double> expected(nrow_local, 0.0);
+    for (unsigned local_index = 0; local_index < nrow_local; ++local_index)
+    {
+      const unsigned global_row = distribution.first_row() + local_index;
+      const double input_entry = input_value(global_row, 0, input_seed);
+      const double diagonal = 2.0 + static_cast<double>(global_row);
+      input.values_pt()[local_index] = input_entry;
+      expected[local_index] =
+        relaxation_reference_factor(type, diagonal, damping_factor, sweeps) *
+        input_entry;
+    }
+
+    // Test 1 continued: Apply the completed preconditioner to an output
+    // vector initially filled with NaNs. The checker verifies that the
+    // wrapper overwrites those entries, preserves the expected distribution,
+    // produces finite values and agrees with the independently evaluated
+    // scalar recurrence.
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    DoubleVector output(&distribution, nan);
+    preconditioner.preconditioner_solve(input, output);
+    bool passed =
+      check_oomph_vector(output, distribution, expected, description);
+
+    // Test 2: Apply the same completed Ifpack2 object again without setup().
+    // A new output vector is used so that this test detects accidental
+    // dependence on the previous output and confirms that the input vector
+    // and retained preconditioner state are not modified by application.
+    DoubleVector repeated_output;
+    preconditioner.preconditioner_solve(input, repeated_output);
+    passed = check_oomph_vector(
+               repeated_output,
+               distribution,
+               expected,
+               description + " repeated application") &&
+             passed;
+
+    // Test 3: Call setup() again with the unchanged matrix and apply the
+    // rebuilt object. The comparison checks the explicit repeated-setup
+    // lifecycle and confirms that rebuilding does not change the expected
+    // mathematical action or invalidate the retained Tpetra distribution.
+    preconditioner.setup(&matrix);
+    DoubleVector repeated_setup_output;
+    preconditioner.preconditioner_solve(input, repeated_setup_output);
+    passed = check_oomph_vector(
+               repeated_setup_output,
+               distribution,
+               expected,
+               description + " repeated setup") &&
+             passed;
+
+    // Test 4: Change every diagonal value in the existing matrix, rebuild
+    // the preconditioner and recompute the scalar reference action. This
+    // checks that numerical relaxation data follows changed matrix values
+    // rather than being reused from the first setup.
+    for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
+    {
+      const unsigned global_row = distribution.first_row() + local_row;
+      matrix.value()[local_row] = 3.0 + static_cast<double>(global_row);
+      const double input_entry = input.values_pt()[local_row];
+      expected[local_row] =
+        relaxation_reference_factor(
+          type,
+          3.0 + static_cast<double>(global_row),
+          damping_factor,
+          sweeps) *
+        input_entry;
+    }
+    preconditioner.setup(&matrix);
+    DoubleVector changed_value_output;
+    preconditioner.preconditioner_solve(input, changed_value_output);
+    passed = check_oomph_vector(
+               changed_value_output,
+               distribution,
+               expected,
+               description + " changed values") &&
+             passed;
+
+    // Test 5: Replace the matrix by one with a different sparsity graph,
+    // including explicit zero off-diagonal entries. Rebuild the object and
+    // compare with a reference based on the new diagonal. This checks that
+    // symbolic matrix and Ifpack2 state are rebuilt when sparsity changes.
+    CRDoubleMatrix changed_sparsity_matrix;
+    build_diagonal_with_explicit_zero_entries(
+      distribution, changed_sparsity_matrix, 4.0);
+    for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
+    {
+      const unsigned global_row = distribution.first_row() + local_row;
+      const double input_entry = input.values_pt()[local_row];
+      expected[local_row] =
+        relaxation_reference_factor(
+          type,
+          4.0 + static_cast<double>(global_row),
+          damping_factor,
+          sweeps) *
+        input_entry;
+    }
+    preconditioner.setup(&changed_sparsity_matrix);
+    DoubleVector changed_sparsity_output;
+    preconditioner.preconditioner_solve(input, changed_sparsity_output);
+    passed = check_oomph_vector(
+               changed_sparsity_output,
+               distribution,
+               expected,
+               description + " changed sparsity") &&
+             passed;
+
+    // Test 6: Replace both the matrix and its row distribution with an
+    // independently constructed uneven distribution. Recompute the input
+    // and expected output from the new global row numbers, then compare the
+    // result. This checks changed ownership, local indexing, output-map
+    // construction and participation by ranks that own no rows.
+    LinearAlgebraDistribution changed_distribution;
+    build_distribution(
+      Uneven_layout, distribution.communicator_pt(), changed_distribution);
+    CRDoubleMatrix changed_distribution_matrix;
+    build_diagonal_only_matrix(
+      changed_distribution, changed_distribution_matrix, 5.0);
+    preconditioner.setup(&changed_distribution_matrix);
+
+    DoubleVector changed_distribution_input(&changed_distribution, 0.0);
+    const unsigned changed_nrow_local =
+      changed_distribution.nrow_local();
+    Vector<double> changed_distribution_expected(
+      changed_nrow_local, 0.0);
+    for (unsigned local_index = 0;
+         local_index < changed_nrow_local;
+         ++local_index)
+    {
+      const unsigned global_row =
+        changed_distribution.first_row() + local_index;
+      const double input_entry =
+        input_value(global_row, 0, input_seed);
+      changed_distribution_input.values_pt()[local_index] = input_entry;
+      changed_distribution_expected[local_index] =
+        relaxation_reference_factor(
+          type,
+          5.0 + static_cast<double>(global_row),
+          damping_factor,
+          sweeps) *
+        input_entry;
+    }
+    DoubleVector changed_distribution_output;
+    preconditioner.preconditioner_solve(
+      changed_distribution_input, changed_distribution_output);
+    passed = check_oomph_vector(
+               changed_distribution_output,
+               changed_distribution,
+               changed_distribution_expected,
+               description + " changed distribution") &&
+             passed;
+
+    return passed;
+  }
+
+  //===========================================================================
+  /// Check the independently known local forward-substitution action.
+  ///
+  /// The individual checks are deliberately kept in this one test so that
+  /// RILUK and ILUT are compared through the same lifecycle.
+  ///
+  /// RILUK with level-of-fill one and ILUT with level-of-fill one retain the
+  /// original local pattern in the first case, so their completed factors
+  /// represent the test matrix exactly.
+  /// Returns true for success; false for failure.
+  //===========================================================================
+  bool test_ifpack2_factorization(
+    const LinearAlgebraDistribution& distribution,
+    const TrilinosIfpack2Preconditioner::Ifpack2_preconditioner_types& type,
+    const std::string& description)
+  {
+    // Test 1: Construct the baseline distributed lower-triangular problem
+    // and configure either RILUK or ILUT. The diagonal and subdiagonal are
+    // known, level of fill is one, and the thresholds are fixed so that the
+    // expected action can be calculated independently by forward
+    // substitution without using Ifpack2.
+    const double input_seed = 0.85;
+    const double lower_value = 0.25;
+    CRDoubleMatrix matrix;
+    build_local_lower_triangular_matrix(
+      distribution, matrix, 3.0, lower_value);
+
+    TrilinosIfpack2Preconditioner preconditioner;
+    if (type == TrilinosIfpack2Preconditioner::RILUK)
+    {
+      preconditioner.set_preconditioner_riluk();
+      preconditioner.riluk_level_of_fill() = 1;
+      preconditioner.riluk_relaxation_value() = 0.0;
+    }
+    else
+    {
+      preconditioner.set_preconditioner_ilut();
+      preconditioner.ilut_level_of_fill() = 1.0;
+      preconditioner.ilut_drop_tolerance() = 0.1;
+    }
+    preconditioner.factorization_absolute_threshold() = 0.0;
+    preconditioner.factorization_relative_threshold() = 1.0;
+    preconditioner.setup(&matrix);
+
+    DoubleVector input(&distribution, 0.0);
+    const unsigned nrow_local = distribution.nrow_local();
+    Vector<double> expected(nrow_local, 0.0);
+    for (unsigned local_index = 0; local_index < nrow_local; ++local_index)
+    {
+      const unsigned global_row = distribution.first_row() + local_index;
+      input.values_pt()[local_index] =
+        input_value(global_row, 0, input_seed);
+      double rhs_entry = input.values_pt()[local_index];
+      if (local_index > 0)
+      {
+        rhs_entry -= lower_value * expected[local_index - 1];
+      }
+      expected[local_index] =
+        rhs_entry / (3.0 + static_cast<double>(global_row));
+    }
+
+    // Test 1 continued: Apply the completed incomplete factorisation and
+    // compare every output entry with the independently calculated forward
+    // substitution result. The checker also verifies the output
+    // distribution, local length and finiteness of the values.
+    DoubleVector output;
+    preconditioner.preconditioner_solve(input, output);
+    bool passed =
+      check_oomph_vector(output, distribution, expected, description);
+
+    // Test 2: Apply the same factors a second time to a new output vector.
+    // This checks repeated application, confirms that the input is unchanged
+    // and verifies that the retained RILUK or ILUT factors remain usable.
+    DoubleVector repeated_output;
+    preconditioner.preconditioner_solve(input, repeated_output);
+    passed = check_oomph_vector(
+               repeated_output,
+               distribution,
+               expected,
+               description + " repeated application") &&
+             passed;
+
+    // Test 3: Rebuild the factorisation from the unchanged matrix and apply
+    // it again. Agreement with the same independent reference checks the
+    // explicit repeated-setup lifecycle.
+    preconditioner.setup(&matrix);
+    DoubleVector repeated_setup_output;
+    preconditioner.preconditioner_solve(input, repeated_setup_output);
+    passed = check_oomph_vector(
+               repeated_setup_output,
+               distribution,
+               expected,
+               description + " repeated setup") &&
+             passed;
+
+    // Test 4: Change every diagonal value in the existing lower-triangular
+    // matrix, rebuild the factors and recompute forward substitution. This
+    // checks that the numerical factors follow changed matrix values and are
+    // not stale copies of the first factorisation.
+    for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
+    {
+      const unsigned global_row = distribution.first_row() + local_row;
+      unsigned diagonal_value_index =
+        static_cast<unsigned>(matrix.row_start()[local_row]);
+      if (local_row > 0)
+      {
+        ++diagonal_value_index;
+      }
+      matrix.value()[diagonal_value_index] =
+        4.0 + static_cast<double>(global_row);
+      double rhs_entry = input.values_pt()[local_row];
+      if (local_row > 0)
+      {
+        rhs_entry -= lower_value * expected[local_row - 1];
+      }
+      expected[local_row] =
+        rhs_entry / (4.0 + static_cast<double>(global_row));
+    }
+    preconditioner.setup(&matrix);
+    DoubleVector changed_value_output;
+    preconditioner.preconditioner_solve(input, changed_value_output);
+    passed = check_oomph_vector(
+               changed_value_output,
+               distribution,
+               expected,
+               description + " changed values") &&
+             passed;
+
+    // Test 5: Replace the lower-triangular matrix by a diagonal matrix with
+    // explicit zero off-diagonal entries. Rebuild the factors and compare
+    // with direct diagonal division. This checks that the symbolic graph is
+    // rebuilt rather than retained from the previous matrix.
+    CRDoubleMatrix changed_sparsity_matrix;
+    build_diagonal_with_explicit_zero_entries(
+      distribution, changed_sparsity_matrix, 5.0);
+    for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
+    {
+      const unsigned global_row = distribution.first_row() + local_row;
+      expected[local_row] =
+        input.values_pt()[local_row] /
+        (5.0 + static_cast<double>(global_row));
+    }
+    preconditioner.setup(&changed_sparsity_matrix);
+    DoubleVector changed_sparsity_output;
+    preconditioner.preconditioner_solve(input, changed_sparsity_output);
+    passed = check_oomph_vector(
+               changed_sparsity_output,
+               distribution,
+               expected,
+               description + " changed sparsity") &&
+             passed;
+
+    // Test 6: Rebuild the factorisation for an uneven row distribution and
+    // independently repeat forward substitution using the new global row
+    // numbers. The comparison checks changed ownership, local indexing,
+    // output-map construction and participation by zero-row ranks.
+    LinearAlgebraDistribution changed_distribution;
+    build_distribution(
+      Uneven_layout, distribution.communicator_pt(), changed_distribution);
+    CRDoubleMatrix changed_distribution_matrix;
+    build_local_lower_triangular_matrix(
+      changed_distribution, changed_distribution_matrix, 6.0, lower_value);
+    preconditioner.setup(&changed_distribution_matrix);
+
+    DoubleVector changed_distribution_input(&changed_distribution, 0.0);
+    const unsigned changed_nrow_local =
+      changed_distribution.nrow_local();
+    Vector<double> changed_distribution_expected(
+      changed_nrow_local, 0.0);
+    for (unsigned local_index = 0;
+         local_index < changed_nrow_local;
+         ++local_index)
+    {
+      const unsigned global_row =
+        changed_distribution.first_row() + local_index;
+      changed_distribution_input.values_pt()[local_index] =
+        input_value(global_row, 0, input_seed);
+      double rhs_entry =
+        changed_distribution_input.values_pt()[local_index];
+      if (local_index > 0)
+      {
+        rhs_entry -=
+          lower_value * changed_distribution_expected[local_index - 1];
+      }
+      changed_distribution_expected[local_index] =
+        rhs_entry / (6.0 + static_cast<double>(global_row));
+    }
+    DoubleVector changed_distribution_output;
+    preconditioner.preconditioner_solve(
+      changed_distribution_input, changed_distribution_output);
+    passed = check_oomph_vector(
+               changed_distribution_output,
+               changed_distribution,
+               changed_distribution_expected,
+               description + " changed distribution") &&
+             passed;
+
+    return passed;
+  }
+
+  //===========================================================================
+  /// Exercise all selected Ifpack2 algorithms through the direct wrapper.
+  ///
+  /// Relaxation is checked against scalar recurrences on a diagonal matrix.
+  /// RILUK and ILUT are checked against local forward substitution on a
+  /// block-lower-triangular matrix. Every selected algorithm is also rebuilt
+  /// from changed values and changed sparsity.
+  /// Returns true for success; false for failure.
+  //===========================================================================
+  bool test_extended_ifpack2_preconditioners(
+    const LinearAlgebraDistribution& distribution)
+  {
+    bool passed = test_ifpack2_relaxation(
+      distribution,
+      TrilinosIfpack2Preconditioner::Richardson,
+      "Ifpack2 Richardson");
+    if (passed)
+    {
+      passed = test_ifpack2_relaxation(
+        distribution,
+        TrilinosIfpack2Preconditioner::Jacobi,
+        "Ifpack2 Jacobi");
+    }
+    if (passed)
+    {
+      passed = test_ifpack2_relaxation(
+        distribution,
+        TrilinosIfpack2Preconditioner::Forward_Gauss_Seidel,
+        "Ifpack2 forward Gauss-Seidel");
+    }
+    if (passed)
+    {
+      passed = test_ifpack2_relaxation(
+        distribution,
+        TrilinosIfpack2Preconditioner::Symmetric_Gauss_Seidel,
+        "Ifpack2 symmetric Gauss-Seidel");
+    }
+    if (passed)
+    {
+      passed = test_ifpack2_factorization(
+        distribution,
+        TrilinosIfpack2Preconditioner::RILUK,
+        "Ifpack2 RILUK");
+    }
+    if (passed)
+    {
+      passed = test_ifpack2_factorization(
+        distribution,
+        TrilinosIfpack2Preconditioner::ILUT,
+        "Ifpack2 ILUT");
+    }
+    return passed;
   }
 
 
@@ -477,7 +1065,8 @@ namespace TestHelper
     }
     else
     {
-      for (unsigned local_index = 0; local_index < vector.nrow_local();
+      const unsigned nrow_local = vector.nrow_local();
+      for (unsigned local_index = 0; local_index < nrow_local;
            ++local_index)
       {
         const double actual = vector.values_pt()[local_index];
@@ -516,10 +1105,10 @@ namespace TestHelper
   {
     const double input_seed = 0.85;
     DoubleVector input(&distribution, 0.0);
-    Vector<double> original_input(distribution.nrow_local(), 0.0);
-    Vector<double> expected(distribution.nrow_local(), 0.0);
-    for (unsigned local_index = 0; local_index < distribution.nrow_local();
-         ++local_index)
+    const unsigned nrow_local = distribution.nrow_local();
+    Vector<double> original_input(nrow_local, 0.0);
+    Vector<double> expected(nrow_local, 0.0);
+    for (unsigned local_index = 0; local_index < nrow_local; ++local_index)
     {
       const unsigned global_row = distribution.first_row() + local_index;
       const double input_value = TestHelper::input_value(
@@ -536,8 +1125,7 @@ namespace TestHelper
 
     bool passed =
       check_oomph_vector(output, distribution, expected, description);
-    for (unsigned local_index = 0; local_index < distribution.nrow_local();
-         ++local_index)
+    for (unsigned local_index = 0; local_index < nrow_local; ++local_index)
     {
       const double actual_input = input.values_pt()[local_index];
       if (!std::isfinite(actual_input) ||
@@ -589,8 +1177,8 @@ namespace TestHelper
                "Ifpack2 repeated setup with unchanged matrix") &&
              passed;
 
-    for (unsigned local_row = 0; local_row < distribution.nrow_local();
-         ++local_row)
+    const unsigned nrow_local = distribution.nrow_local();
+    for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
     {
       const unsigned global_row = distribution.first_row() + local_row;
       matrix.value()[2 * local_row] = 3.0 + static_cast<double>(global_row);
@@ -1435,7 +2023,8 @@ int main(int argc, char** argv)
       layouts.push_back(Interior_zero_row_layout);
     }
 
-    for (unsigned layout_index = 0; layout_index < layouts.size();
+    const unsigned nlayout = layouts.size();
+    for (unsigned layout_index = 0; layout_index < nlayout;
          ++layout_index)
     {
       LinearAlgebraDistribution distribution;
@@ -1463,6 +2052,14 @@ int main(int argc, char** argv)
         ifpack2_passed, communicator_pt, "Ifpack2 diagonal preconditioner");
       all_tests_passed = ifpack2_passed && all_tests_passed;
 
+      bool extended_ifpack2_passed =
+        test_extended_ifpack2_preconditioners(distribution);
+      extended_ifpack2_passed = collective_test_result(
+        extended_ifpack2_passed,
+        communicator_pt,
+        "extended Ifpack2 preconditioners");
+      all_tests_passed = extended_ifpack2_passed && all_tests_passed;
+
       bool lumped_passed =
         test_preconditioner<MatrixBasedLumpedPreconditioner<CRDoubleMatrix>>(
           Lumped_action, "lumped", communicator_pt, distribution);
@@ -1482,6 +2079,8 @@ int main(int argc, char** argv)
     oomph_info << "Test for Tpetra preconditioner operator passed"
                << std::endl;
     oomph_info << "Test for Ifpack2 diagonal preconditioner passed"
+               << std::endl;
+    oomph_info << "Test for extended Ifpack2 preconditioners passed"
                << std::endl;
     MPI_Helpers::finalize();
     return 0;

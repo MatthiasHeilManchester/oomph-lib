@@ -51,7 +51,7 @@ oomph_add_test(
   DEPENDS_ON trilinos_tpetra_prerequisite_test trilinos_tpetra_belos_test
              trilinos_tpetra_matvec_test trilinos_tpetra_preconditioner_test
   COMMAND ./validate.sh ${OOMPH_ROOT_DIR} "${TRILINOS_TPETRA_MPI_COMMAND}"
-  TEST_FILES validate.sh
+  TEST_FILES validate.sh validata
   SILENCE_MISSING_VALIDATA_WARNING)
 
 if(OOMPH_HAS_MPI)

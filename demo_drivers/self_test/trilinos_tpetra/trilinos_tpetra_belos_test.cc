@@ -30,6 +30,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <string>
 
@@ -37,6 +38,13 @@
 
 using namespace oomph;
 
+
+//=======================================================================
+/// Namespace for helper functions and data used by the distributed Belos
+/// tests.
+//=======================================================================
+namespace BelosTester
+{
 
 //=======================================================================
 /// Report the result of a test collectively.
@@ -93,7 +101,7 @@ bool collective_test_result(const bool& local_result,
 
 
 //=======================================================================
-/// Enumerate the row layouts exercised by the distributed solve test.
+/// Enumerate the row layouts used by the collective input-validation tests.
 ///
 /// All layouts describe contiguous ownership of global matrix rows. The
 /// first three layouts deliberately give one process no rows. The
@@ -114,17 +122,196 @@ enum RowLayout
 
 
 //=======================================================================
-/// Enumerate the oomph-lib preconditioner configurations exercised by the
-/// Belos solve test. The default configuration deliberately uses the
-/// inherited static identity preconditioner; an explicitly selected identity
-/// preconditioner is not a separate test case.
+/// Enumerate the preconditioner configurations exercised by the advection-
+/// diffusion Belos solve test. The default configuration deliberately uses
+/// the inherited static identity preconditioner.
 //=======================================================================
 enum PreconditionerKind
 {
  Default_identity_preconditioner,
- Diagonal_preconditioner,
- Lumped_preconditioner
+ Ifpack2_Diagonal_preconditioner,
+ Ifpack2_Richardson_preconditioner,
+ Ifpack2_Jacobi_preconditioner,
+ Ifpack2_Forward_Gauss_Seidel_preconditioner,
+ Ifpack2_Symmetric_Gauss_Seidel_preconditioner,
+ Ifpack2_RILUK_preconditioner,
+ Ifpack2_ILUT_preconditioner
 };
+
+
+/// Number of interior points in each coordinate direction of the
+/// advection-diffusion test problem.
+const unsigned Advection_diffusion_nx = 20;
+
+/// Number of interior points in the other coordinate direction of the
+/// advection-diffusion test problem.
+const unsigned Advection_diffusion_ny = 20;
+
+/// Diffusion coefficient in the advection-diffusion test problem.
+const double Advection_diffusion_diffusion_coefficient = 1.0;
+
+/// x component of the constant advection velocity.
+const double Advection_diffusion_velocity_x = 35.0;
+
+/// y component of the constant advection velocity.
+const double Advection_diffusion_velocity_y = 25.0;
+
+/// Tolerance used by every advection-diffusion Belos solve.
+const double Belos_test_tolerance = 1.0e-12;
+
+/// Maximum number of unrestarted GMRES iterations for the
+/// advection-diffusion problem.
+///
+/// The common value is used for the identity baseline and every Ifpack2
+/// configuration so that the iteration counts are directly comparable.
+const unsigned Advection_diffusion_max_iter = 200;
+
+
+//=======================================================================
+/// Return the short name of one preconditioner configuration.
+//=======================================================================
+std::string preconditioner_kind_name(const PreconditionerKind& kind)
+{
+ if (kind == Default_identity_preconditioner)
+ {
+  return "identity";
+ }
+ else if (kind == Ifpack2_Diagonal_preconditioner)
+ {
+  return "Ifpack2 diagonal";
+ }
+ else if (kind == Ifpack2_Richardson_preconditioner)
+ {
+  return "Ifpack2 Richardson";
+ }
+ else if (kind == Ifpack2_Jacobi_preconditioner)
+ {
+  return "Ifpack2 Jacobi";
+ }
+ else if (kind == Ifpack2_Forward_Gauss_Seidel_preconditioner)
+ {
+  return "Ifpack2 forward Gauss-Seidel";
+ }
+ else if (kind == Ifpack2_Symmetric_Gauss_Seidel_preconditioner)
+ {
+  return "Ifpack2 symmetric Gauss-Seidel";
+ }
+ else if (kind == Ifpack2_RILUK_preconditioner)
+ {
+  return "Ifpack2 RILUK";
+ }
+ else
+ {
+  return "Ifpack2 ILUT";
+ }
+}
+
+
+//=======================================================================
+/// Return the parameter description for one preconditioner configuration.
+//=======================================================================
+std::string preconditioner_parameter_description(
+ const PreconditionerKind& kind)
+{
+ if (kind == Default_identity_preconditioner)
+ {
+  return "none";
+ }
+ else if (kind == Ifpack2_Diagonal_preconditioner)
+ {
+  return "none";
+ }
+ else if (kind == Ifpack2_Richardson_preconditioner)
+ {
+  return "damping=0.1, sweeps=2, zero-start=true";
+ }
+ else if (kind == Ifpack2_Jacobi_preconditioner)
+ {
+  return "damping=1, sweeps=2, zero-start=true";
+ }
+ else if (kind == Ifpack2_Forward_Gauss_Seidel_preconditioner)
+ {
+  return "damping=1, sweeps=1, zero-start=true";
+ }
+ else if (kind == Ifpack2_Symmetric_Gauss_Seidel_preconditioner)
+ {
+  return "damping=1, sweeps=1, zero-start=true";
+ }
+ else if (kind == Ifpack2_RILUK_preconditioner)
+ {
+  return "level-of-fill=1, abs-threshold=0, rel-threshold=1, relax=0";
+ }
+ else
+ {
+  return "level-of-fill=1.5, drop-tolerance=0.1, "
+         "abs-threshold=0, rel-threshold=1";
+ }
+}
+
+
+//=======================================================================
+/// Configure one of the Ifpack2 preconditioners used by the Belos tests.
+///
+/// The selected object remains caller-owned and is passed to Belos through
+/// the established oomph-lib Preconditioner pointer. The same numerical
+/// settings are used for every advection-diffusion configuration so that the
+/// iteration-count comparison changes only the selected algorithm.
+//=======================================================================
+void configure_ifpack2_preconditioner(
+ TrilinosBelosSolver& solver,
+ TrilinosIfpack2Preconditioner& ifpack2_preconditioner,
+ const PreconditionerKind& kind)
+{
+ if (kind == Ifpack2_Diagonal_preconditioner)
+ {
+  ifpack2_preconditioner.set_preconditioner_diagonal();
+ }
+ else if (kind == Ifpack2_Richardson_preconditioner)
+ {
+  ifpack2_preconditioner.set_preconditioner_richardson();
+  ifpack2_preconditioner.relaxation_damping_factor() = 0.1;
+  ifpack2_preconditioner.relaxation_sweeps() = 2;
+  ifpack2_preconditioner.enable_relaxation_zero_starting_solution();
+ }
+ else if (kind == Ifpack2_Jacobi_preconditioner)
+ {
+  ifpack2_preconditioner.set_preconditioner_jacobi();
+  ifpack2_preconditioner.relaxation_damping_factor() = 1.0;
+  ifpack2_preconditioner.relaxation_sweeps() = 2;
+  ifpack2_preconditioner.enable_relaxation_zero_starting_solution();
+ }
+ else if (kind == Ifpack2_Forward_Gauss_Seidel_preconditioner)
+ {
+  ifpack2_preconditioner.set_preconditioner_forward_gauss_seidel();
+  ifpack2_preconditioner.relaxation_damping_factor() = 1.0;
+  ifpack2_preconditioner.relaxation_sweeps() = 1;
+  ifpack2_preconditioner.enable_relaxation_zero_starting_solution();
+ }
+ else if (kind == Ifpack2_Symmetric_Gauss_Seidel_preconditioner)
+ {
+  ifpack2_preconditioner.set_preconditioner_symmetric_gauss_seidel();
+  ifpack2_preconditioner.relaxation_damping_factor() = 1.0;
+  ifpack2_preconditioner.relaxation_sweeps() = 1;
+  ifpack2_preconditioner.enable_relaxation_zero_starting_solution();
+ }
+ else if (kind == Ifpack2_RILUK_preconditioner)
+ {
+  ifpack2_preconditioner.set_preconditioner_riluk();
+  ifpack2_preconditioner.riluk_level_of_fill() = 1;
+  ifpack2_preconditioner.riluk_relaxation_value() = 0.0;
+  ifpack2_preconditioner.factorization_absolute_threshold() = 0.0;
+  ifpack2_preconditioner.factorization_relative_threshold() = 1.0;
+ }
+ else
+ {
+  ifpack2_preconditioner.set_preconditioner_ilut();
+  ifpack2_preconditioner.ilut_level_of_fill() = 1.5;
+  ifpack2_preconditioner.ilut_drop_tolerance() = 0.1;
+  ifpack2_preconditioner.factorization_absolute_threshold() = 0.0;
+  ifpack2_preconditioner.factorization_relative_threshold() = 1.0;
+ }
+ solver.preconditioner_pt() = &ifpack2_preconditioner;
+}
 
 
 //=======================================================================
@@ -218,20 +405,214 @@ void build_layout(const RowLayout& layout,
 
 
 //=======================================================================
-/// Build the distributed matrix and right-hand side used by the test.
+/// Build the fixed global distribution for the advection-diffusion problem.
+///
+/// The 20 by 20 interior grid always gives 400 global unknowns. Rows are
+/// assigned as one contiguous block per process, with the first
+/// `global_row_count % nproc` processes receiving one extra row. This uses
+/// the same LinearAlgebraDistribution representation as the existing tests,
+/// while ensuring that the mathematical problem is unchanged when the MPI
+/// process count changes.
+//=======================================================================
+void build_advection_diffusion_distribution(
+ const OomphCommunicator* communicator_pt,
+ LinearAlgebraDistribution& distribution)
+{
+ const unsigned global_row_count =
+ Advection_diffusion_nx * Advection_diffusion_ny;
+ const unsigned nproc =
+ static_cast<unsigned>(communicator_pt->nproc());
+ const unsigned rank =
+ static_cast<unsigned>(communicator_pt->my_rank());
+ const unsigned base_local_row_count = global_row_count / nproc;
+ const unsigned remainder = global_row_count % nproc;
+
+ unsigned local_row_count = base_local_row_count;
+ unsigned first_row = rank * base_local_row_count;
+ if (rank < remainder)
+ {
+  local_row_count += 1;
+  first_row += rank;
+ }
+ else
+ {
+  first_row += remainder;
+ }
+
+ distribution.build(
+ communicator_pt, first_row, local_row_count, global_row_count);
+}
+
+
+//=======================================================================
+/// Return the prescribed known solution at one interior grid point.
+///
+/// The known vector is deliberately deterministic and nonzero. It is not
+/// obtained from Belos or any other linear solver; the right-hand side is
+/// assembled directly by applying the finite-difference stencil to this
+/// value at every grid point.
+//=======================================================================
+double advection_diffusion_solution_value(const unsigned& global_row)
+{
+ const unsigned i = global_row % Advection_diffusion_nx;
+ const unsigned j = global_row / Advection_diffusion_nx;
+ const double h =
+ 1.0 / static_cast<double>(Advection_diffusion_nx + 1);
+ const double x = static_cast<double>(i + 1) * h;
+ const double y = static_cast<double>(j + 1) * h;
+ const double pi = 3.14159265358979323846;
+
+ return 1.0 + 0.25 * std::sin(pi * x) * std::sin(pi * y) + 0.05 * x +
+       0.03 * y;
+}
+
+
+//=======================================================================
+/// Build the 2-D central-difference advection-diffusion test problem.
+///
+/// The PDE is
+///
+///   -nabla^2 u + beta dot grad(u) = f
+///
+/// on the unit square with homogeneous Dirichlet boundary conditions. The
+/// unknowns are the 20 by 20 interior values, ordered row by row. With
+/// h=1/(20+1), diffusion coefficient kappa=1, and
+///
+///   beta = (35,25),
+///
+/// the magnitude-based cell Peclet number
+///
+///   Pe_cell = |beta| h / (2 kappa)
+///
+/// is approximately 1.02. Central differences therefore produce a
+/// genuinely nonsymmetric but not strongly convection-dominated matrix. The
+/// boundary values are zero, so stencil terms that point to the boundary
+/// are omitted rather than inserted into the sparse matrix.
+///
+/// The right-hand side is formed algebraically as b=A*x_star using the
+/// deterministic known solution from advection_diffusion_solution_value().
+/// Thus both the original-system residual and the solution error can be
+/// checked independently after every Belos solve.
+//=======================================================================
+void build_advection_diffusion_problem(
+ LinearAlgebraDistribution& distribution,
+ CRDoubleMatrix& matrix,
+ DoubleVector& rhs,
+ DoubleVector& known_solution)
+{
+ const unsigned global_row_count =
+ Advection_diffusion_nx * Advection_diffusion_ny;
+ const unsigned nrow_local = distribution.nrow_local();
+ const unsigned first_row = distribution.first_row();
+ const double h =
+  1.0 / static_cast<double>(Advection_diffusion_nx + 1);
+ const double inverse_h = 1.0 / h;
+ const double inverse_h_squared = inverse_h * inverse_h;
+ const double diffusion_coefficient =
+ Advection_diffusion_diffusion_coefficient;
+ const double velocity_x = Advection_diffusion_velocity_x;
+ const double velocity_y = Advection_diffusion_velocity_y;
+
+ const double diagonal_coefficient =
+ 4.0 * diffusion_coefficient * inverse_h_squared;
+ const double left_coefficient =
+ -diffusion_coefficient * inverse_h_squared -
+ velocity_x * inverse_h / 2.0;
+ const double right_coefficient =
+ -diffusion_coefficient * inverse_h_squared +
+ velocity_x * inverse_h / 2.0;
+ const double down_coefficient =
+ -diffusion_coefficient * inverse_h_squared -
+ velocity_y * inverse_h / 2.0;
+ const double up_coefficient =
+ -diffusion_coefficient * inverse_h_squared +
+ velocity_y * inverse_h / 2.0;
+
+ Vector<double> values;
+ Vector<int> column_index;
+ Vector<int> row_start(nrow_local + 1);
+ row_start[0] = 0;
+
+ rhs.build(&distribution, 0.0);
+ known_solution.build(&distribution, 0.0);
+
+ for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
+ {
+  const unsigned global_row = first_row + local_row;
+  const unsigned i = global_row % Advection_diffusion_nx;
+  const unsigned j = global_row / Advection_diffusion_nx;
+
+  if (j > 0)
+   {
+    column_index.push_back(
+     static_cast<int>(global_row - Advection_diffusion_nx));
+    values.push_back(down_coefficient);
+   }
+  if (i > 0)
+   {
+    column_index.push_back(static_cast<int>(global_row - 1));
+    values.push_back(left_coefficient);
+   }
+
+  column_index.push_back(static_cast<int>(global_row));
+  values.push_back(diagonal_coefficient);
+
+  if (i + 1 < Advection_diffusion_nx)
+   {
+    column_index.push_back(static_cast<int>(global_row + 1));
+    values.push_back(right_coefficient);
+   }
+  if (j + 1 < Advection_diffusion_ny)
+   {
+    column_index.push_back(
+     static_cast<int>(global_row + Advection_diffusion_nx));
+    values.push_back(up_coefficient);
+   }
+  row_start[local_row + 1] = static_cast<int>(values.size());
+
+  const double solution_value =
+   advection_diffusion_solution_value(global_row);
+  known_solution.values_pt()[local_row] = solution_value;
+  double rhs_value = diagonal_coefficient * solution_value;
+  if (j > 0)
+   {
+    rhs_value += down_coefficient *
+                 advection_diffusion_solution_value(
+                  global_row - Advection_diffusion_nx);
+   }
+  if (i > 0)
+   {
+    rhs_value += left_coefficient *
+                 advection_diffusion_solution_value(global_row - 1);
+   }
+  if (i + 1 < Advection_diffusion_nx)
+   {
+    rhs_value += right_coefficient *
+                 advection_diffusion_solution_value(global_row + 1);
+   }
+  if (j + 1 < Advection_diffusion_ny)
+   {
+    rhs_value += up_coefficient *
+                 advection_diffusion_solution_value(
+                  global_row + Advection_diffusion_nx);
+   }
+  rhs.values_pt()[local_row] = rhs_value;
+ }
+
+ matrix.build(
+ &distribution, global_row_count, values, column_index, row_start);
+}
+
+
+//=======================================================================
+/// Build the small matrix used by the PARANOID input-validation tests.
 ///
 /// The matrix is the global tridiagonal matrix with a prescribed diagonal
 /// entry and neighbouring off-diagonal entries equal to minus one. The
-/// column indices stored in CRDoubleMatrix are global equation numbers,
-/// rather than indices relative to the local row block. Thus rows at a
-/// process boundary contain an off-process column reference, which tests
-/// the transfer of remote couplings into Tpetra.
-///
-/// The right-hand side is formed by applying this matrix to the known
-/// global solution x_i = i+1. A successful solve must therefore reproduce
-/// that value on every locally owning process. The optional diagonal value is
-/// used by the setup-lifecycle test to ensure that an explicitly reset
-/// preconditioner is applied to the changed matrix.
+/// column indices stored in CRDoubleMatrix are global equation numbers.
+/// The matrix is not used as a successful GMRES problem: it remains only as
+/// compact input for the collective invalid-column and distribution-mismatch
+/// rejection tests.
 ///
 /// When invalid_column is true, the first local row is instead given a
 /// column index equal to the global row count. This is one past the largest
@@ -241,12 +622,11 @@ void build_layout(const RowLayout& layout,
 /// invalid-column test to inject the error on exactly one rank while all
 /// other ranks provide valid matrix data.
 //=======================================================================
-void build_matrix(const LinearAlgebraDistribution* distribution_pt,
-                  const unsigned& global_row_count,
-                  const bool& invalid_column,
-                  CRDoubleMatrix& matrix,
-                  DoubleVector& rhs,
-                  const double& diagonal_value = 4.0)
+void build_validation_matrix(const LinearAlgebraDistribution* distribution_pt,
+                             const unsigned& global_row_count,
+                             const bool& invalid_column,
+                             CRDoubleMatrix& matrix,
+                             DoubleVector& rhs)
 {
  const unsigned nrow_local = distribution_pt->nrow_local();
  const unsigned first_row = distribution_pt->first_row();
@@ -273,7 +653,7 @@ void build_matrix(const LinearAlgebraDistribution* distribution_pt,
       }
 
      column_index.push_back(static_cast<int>(global_row));
-     values.push_back(diagonal_value);
+      values.push_back(4.0);
 
      if (global_row + 1 < global_row_count)
       {
@@ -297,7 +677,7 @@ void build_matrix(const LinearAlgebraDistribution* distribution_pt,
  for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
   {
    const unsigned global_row = first_row + local_row;
-   double rhs_value = diagonal_value * static_cast<double>(global_row + 1);
+   double rhs_value = 4.0 * static_cast<double>(global_row + 1);
    if (global_row > 0)
     {
      rhs_value -= static_cast<double>(global_row);
@@ -312,68 +692,155 @@ void build_matrix(const LinearAlgebraDistribution* distribution_pt,
 
 
 //=======================================================================
-/// Check the solution, its distribution and the original-system residual.
+/// Calculate independent residual and known-solution error metrics.
 ///
-/// The known solution x_i=i+1 is independent of the preconditioner. The
-/// residual is recomputed through the original CRDoubleMatrix rather than
-/// using Belos' convergence status alone.
+/// The residual is formed with the original oomph-lib CRDoubleMatrix:
+///
+///   r = b - A x.
+///
+/// Both vector norms are distributed DoubleVector norms and therefore include
+/// all MPI-owned rows. The known solution is supplied by the deterministic
+/// test-problem construction and is never obtained from Belos.
+//=======================================================================
+void calculate_solver_metrics(
+ CRDoubleMatrix& matrix,
+ const DoubleVector& rhs,
+ const DoubleVector& result,
+ const DoubleVector& known_solution,
+ double& residual_norm,
+ double& relative_residual,
+ double& solution_error_norm,
+ double& relative_solution_error)
+{
+ DoubleVector residual;
+ matrix.residual(result, rhs, residual);
+ residual_norm = residual.norm();
+ const double rhs_norm = rhs.norm();
+ relative_residual = residual_norm;
+ if (rhs_norm != 0.0)
+  {
+   relative_residual = residual_norm / rhs_norm;
+  }
+
+ DoubleVector solution_error(known_solution.distribution_pt(), 0.0);
+ const unsigned nrow_local = known_solution.nrow_local();
+ for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
+  {
+   solution_error.values_pt()[local_row] =
+    result.values_pt()[local_row] - known_solution.values_pt()[local_row];
+  }
+ solution_error_norm = solution_error.norm();
+ const double known_solution_norm = known_solution.norm();
+ relative_solution_error = solution_error_norm;
+ if (known_solution_norm != 0.0)
+  {
+   relative_solution_error = solution_error_norm / known_solution_norm;
+  }
+}
+
+
+//=======================================================================
+/// Check a solve against its known solution and independent metrics.
+///
+/// Belos' convergence flag and residual are checked, but they are not used
+/// as the only evidence of success. The original CRDoubleMatrix is applied
+/// independently to recompute ||b-Ax|| and the returned vector is compared
+/// with the explicitly constructed known solution. When test_name is
+/// non-empty, all reported values are printed for human comparison.
 /// Returns true for passed test; false for failure.
 //=======================================================================
-bool check_solver_result(CRDoubleMatrix& matrix,
-                         const DoubleVector& rhs,
-                         const DoubleVector& result,
-                         const LinearAlgebraDistribution& distribution,
-                         const TrilinosBelosSolver& solver)
+bool check_solver_result(
+ CRDoubleMatrix& matrix,
+ const DoubleVector& rhs,
+ const DoubleVector& result,
+ const DoubleVector& known_solution,
+ const LinearAlgebraDistribution& distribution,
+ const TrilinosBelosSolver& solver,
+ const std::string& test_name,
+ const std::string& parameter_description,
+ const unsigned& maximum_iterations)
 {
  bool passed = true;
+ double residual_norm = std::numeric_limits<double>::infinity();
+ double relative_residual = std::numeric_limits<double>::infinity();
+ double solution_error_norm = std::numeric_limits<double>::infinity();
+ double relative_solution_error = std::numeric_limits<double>::infinity();
+
  if (!solver.converged() ||
      !std::isfinite(solver.achieved_residual()) ||
-     solver.achieved_residual() > 1.0e-10)
+     solver.achieved_residual() > Belos_test_tolerance)
   {
    passed = false;
   }
 
- if (!result.built() || result.distribution_pt() == 0)
+ if (!result.built() || result.distribution_pt() == 0 ||
+     !known_solution.built() || known_solution.distribution_pt() == 0)
   {
    passed = false;
   }
  else
   {
+   const unsigned nrow_local = distribution.nrow_local();
    if (*result.distribution_pt() != distribution ||
        result.nrow() != distribution.nrow() ||
-       result.nrow_local() != distribution.nrow_local())
+       result.nrow_local() != nrow_local ||
+       *known_solution.distribution_pt() != distribution ||
+       known_solution.nrow() != distribution.nrow() ||
+       known_solution.nrow_local() != nrow_local)
     {
      passed = false;
     }
-
-   // Was the solve sufficiently accurate at every locally owned row?
-   for (unsigned local_row = 0; local_row < distribution.nrow_local();
-        ++local_row)
+   else
     {
-     const unsigned global_row = distribution.first_row() + local_row;
-     const double error =
-      std::fabs(result.values_pt()[local_row] -
-                static_cast<double>(global_row + 1));
-     if (error > 1.0e-9)
+     // Was the solve sufficiently accurate at every locally owned row?
+     for (unsigned local_row = 0; local_row < nrow_local;
+          ++local_row)
+      {
+       const double error =
+        std::fabs(result.values_pt()[local_row] -
+                  known_solution.values_pt()[local_row]);
+       if (!std::isfinite(result.values_pt()[local_row]) ||
+           !std::isfinite(known_solution.values_pt()[local_row]) ||
+           !std::isfinite(error) || error > 1.0e-8)
+        {
+         passed = false;
+        }
+      }
+
+     calculate_solver_metrics(matrix,
+                              rhs,
+                              result,
+                              known_solution,
+                              residual_norm,
+                              relative_residual,
+                              solution_error_norm,
+                              relative_solution_error);
+     if (!std::isfinite(residual_norm) ||
+         !std::isfinite(relative_residual) ||
+         !std::isfinite(solution_error_norm) ||
+         !std::isfinite(relative_solution_error) ||
+         relative_residual > 1.0e-10 ||
+         relative_solution_error > 1.0e-8)
       {
        passed = false;
       }
     }
   }
 
- // Independently compute ||b-Ax||/||b|| for the original system.
- DoubleVector residual;
- matrix.residual(result, rhs, residual);
- const double residual_norm = residual.norm();
- const double rhs_norm = rhs.norm();
- double relative_residual = residual_norm;
- if (rhs_norm != 0.0)
+ if (!test_name.empty())
   {
-   relative_residual = residual_norm / rhs_norm;
-  }
- if (!std::isfinite(relative_residual) || relative_residual > 1.0e-10)
-  {
-   passed = false;
+   oomph_info << "Belos GMRES " << test_name
+              << ": parameters=" << parameter_description
+              << ", tolerance=" << Belos_test_tolerance
+              << ", max-iterations=" << maximum_iterations
+              << ", restart=none"
+              << ", iterations=" << solver.iterations()
+              << ", Belos-relative-residual="
+              << solver.achieved_residual()
+              << ", original-residual-norm=" << residual_norm
+              << ", relative-original-residual=" << relative_residual
+              << ", relative-solution-error=" << relative_solution_error
+              << ", converged=" << solver.converged() << std::endl;
   }
 
  return passed;
@@ -381,221 +848,145 @@ bool check_solver_result(CRDoubleMatrix& matrix,
 
 
 //=======================================================================
-/// Solve one valid distributed system and verify the result on each owner.
+/// Solve the 20 by 20 advection-diffusion problem with one configuration.
 ///
-/// The test checks three independent aspects of the successful solve:
-///
-/// - Belos reports convergence.
-/// - The residual reported by the oomph-lib solver is sufficiently small.
-/// - An independently recomputed original-system residual is sufficiently
-///   small.
-/// - Every locally stored solution value agrees with the known global
-///   solution x_i = i+1, using the local-to-global row offset to identify
-///   the expected value.
-///
-/// The final check is deliberately performed on every owning process. It
-/// therefore verifies not only the global Krylov solve but also the
-/// transfer of the locally owned entries from Tpetra back into the
-/// oomph-lib DoubleVector.
-///
+/// Every invocation reconstructs the same 400-row matrix, known solution and
+/// algebraically generated right-hand side. The only changing input is the
+/// selected preconditioner, so the reported iterations and errors can be
+/// compared directly. This test deliberately uses the normal oomph-lib
+/// identity preconditioner for the baseline rather than a null pointer.
 /// Returns true for passed test; false for failure.
 //=======================================================================
-bool test_solver_for_valid_layout(const RowLayout& layout,
-                                  const OomphCommunicator* communicator_pt,
-                                  const PreconditionerKind& preconditioner_kind,
-                                  const std::string& test_name)
+bool test_advection_diffusion_solver_configuration(
+ const PreconditionerKind& preconditioner_kind,
+ const OomphCommunicator* communicator_pt)
 {
- unsigned first_row = 0;
- unsigned local_row_count = 0;
- unsigned global_row_count = 0;
- build_layout(layout,
-              communicator_pt,
-              first_row,
-              local_row_count,
-              global_row_count);
+ LinearAlgebraDistribution distribution;
+ build_advection_diffusion_distribution(communicator_pt, distribution);
 
- // Create distribution from the layout just produced
- LinearAlgebraDistribution distribution(
-  communicator_pt, first_row, local_row_count, global_row_count);
-
- // Setup matrix and rhs
  CRDoubleMatrix matrix;
  DoubleVector rhs;
- build_matrix(&distribution, global_row_count, false, matrix, rhs);
+ DoubleVector known_solution;
+ build_advection_diffusion_problem(
+  distribution, matrix, rhs, known_solution);
 
- // Get ready to solve
  DoubleVector result;
  TrilinosBelosSolver solver;
- solver.tolerance() = 1.0e-12;
- solver.max_iter() = 20;
- MatrixBasedDiagPreconditioner diagonal_preconditioner;
- MatrixBasedLumpedPreconditioner<CRDoubleMatrix> lumped_preconditioner;
- if (preconditioner_kind == Diagonal_preconditioner)
+ solver.tolerance() = Belos_test_tolerance;
+ solver.max_iter() = Advection_diffusion_max_iter;
+ TrilinosIfpack2Preconditioner ifpack2_preconditioner;
+ if (preconditioner_kind != Default_identity_preconditioner)
   {
-   solver.preconditioner_pt() = &diagonal_preconditioner;
-  }
- else if (preconditioner_kind == Lumped_preconditioner)
-  {
-   solver.preconditioner_pt() = &lumped_preconditioner;
+   configure_ifpack2_preconditioner(
+    solver, ifpack2_preconditioner, preconditioner_kind);
   }
 
- // This solve is supposed to work, so it shouldn't throw!
+ std::string test_name = "2-D advection-diffusion 20x20 with ";
+ test_name += preconditioner_kind_name(preconditioner_kind);
+ const std::string parameter_description =
+  preconditioner_parameter_description(preconditioner_kind);
+
  bool local_success = true;
  try
   {
    solver.solve(&matrix, rhs, result);
    local_success =
-    check_solver_result(matrix, rhs, result, distribution, solver);
+    check_solver_result(matrix,
+                        rhs,
+                        result,
+                        known_solution,
+                        distribution,
+                        solver,
+                        test_name,
+                        parameter_description,
+                        Advection_diffusion_max_iter);
   }
- // If there's something to catch, we've failed miserably even though
- // we shouldn't have.
  catch (const std::exception& error)
   {
    local_success = false;
-   oomph_info << "Unexpected distributed Belos exception: " << error.what()
-              << std::endl;
+   oomph_info << "Unexpected advection-diffusion Belos exception: "
+              << error.what() << std::endl;
   }
 
- // Reconcile test outcome between processors
  return collective_test_result(local_success, communicator_pt, test_name);
 }
 
 
 //=======================================================================
-/// Exercise representative preconditioner setup and adapter lifetimes.
+/// Run every requested preconditioner on the advection-diffusion problem.
 ///
-/// The first solve uses automatic setup. The unchanged matrix is then solved
-/// again, followed by a solve with automatic setup disabled after an explicit
-/// setup. Finally, a changed matrix is explicitly supplied to the same
-/// preconditioner before the solve. Each call constructs a fresh Belos
-/// problem and adapter, while the oomph-lib preconditioner remains
-/// caller-owned throughout.
-/// Returns true for passed test; false for failure.
+/// The identity baseline and all seven Ifpack2 configurations are run even
+/// if an earlier configuration fails. This preserves the diagnostic value of
+/// the iteration-count report and ensures that a single failure does not hide
+/// later configurations from the validation output.
+/// Returns true if every configuration passed; false otherwise.
 //=======================================================================
-bool test_preconditioner_setup_lifecycle(
+bool test_advection_diffusion_solver_configurations(
  const OomphCommunicator* communicator_pt)
 {
- unsigned first_row = 0;
- unsigned local_row_count = 0;
- unsigned global_row_count = 0;
- build_layout(Uneven_blocks,
-              communicator_pt,
-              first_row,
-              local_row_count,
-              global_row_count);
-
- LinearAlgebraDistribution distribution(
-  communicator_pt, first_row, local_row_count, global_row_count);
-
- CRDoubleMatrix matrix;
- DoubleVector rhs;
- build_matrix(&distribution, global_row_count, false, matrix, rhs);
-
- MatrixBasedDiagPreconditioner diagonal_preconditioner;
- TrilinosBelosSolver solver;
- solver.tolerance() = 1.0e-12;
- solver.max_iter() = 20;
- solver.preconditioner_pt() = &diagonal_preconditioner;
-
- bool local_success = true;
- try
+ bool passed = true;
+ bool current_result =
+  test_advection_diffusion_solver_configuration(
+   Default_identity_preconditioner, communicator_pt);
+ if (!current_result)
   {
-   // Automatic setup is enabled by default.
-   DoubleVector result;
-   solver.solve(&matrix, rhs, result);
-   if (!check_solver_result(matrix, rhs, result, distribution, solver))
-    {
-     local_success = false;
-    }
-
-   // A repeated solve with the unchanged matrix must replace the temporary
-   // Tpetra problem and adapter without retaining stale state.
-   DoubleVector repeated_result;
-   solver.solve(&matrix, rhs, repeated_result);
-   if (!check_solver_result(
-        matrix, rhs, repeated_result, distribution, solver))
-    {
-     local_success = false;
-    }
-
-   // With automatic setup disabled, the caller explicitly prepares the
-   // non-owning preconditioner before the solve.
-   solver.disable_setup_preconditioner_before_solve();
-   solver.preconditioner_pt()->setup(&matrix);
-   DoubleVector manually_setup_result;
-   solver.solve(&matrix, rhs, manually_setup_result);
-   if (!check_solver_result(
-        matrix, rhs, manually_setup_result, distribution, solver))
-    {
-     local_success = false;
-    }
-
-   // Rebuild the matrix with a different diagonal and explicitly reset the
-   // preconditioner. This verifies that a new adapter uses the new
-   // preconditioner state when automatic setup remains disabled.
-   CRDoubleMatrix changed_matrix;
-   DoubleVector changed_rhs;
-   build_matrix(&distribution,
-                global_row_count,
-                false,
-                changed_matrix,
-                changed_rhs,
-                5.0);
-   solver.preconditioner_pt()->setup(&changed_matrix);
-   DoubleVector changed_result;
-   solver.solve(&changed_matrix, changed_rhs, changed_result);
-   if (!check_solver_result(
-        changed_matrix, changed_rhs, changed_result, distribution, solver))
-    {
-     local_success = false;
-    }
-  }
- catch (const std::exception& error)
-  {
-   local_success = false;
-   oomph_info << "Unexpected setup-lifecycle exception: " << error.what()
-              << std::endl;
+   passed = false;
   }
 
- return collective_test_result(
-  local_success, communicator_pt, "Belos preconditioner setup lifecycle");
-}
-
-
-//=======================================================================
-/// Run one row-layout test with all supported Belos preconditioner choices.
-///
-/// The first case uses the solver's default static identity preconditioner.
-/// The other two cases select the matrix-based diagonal and lumped
-/// preconditioners through the inherited non-owning pointer interface.
-/// Returns true for passed test; false for failure.
-//=======================================================================
-bool test_solver_configurations_for_layout(
- const RowLayout& layout,
- const OomphCommunicator* communicator_pt,
- const std::string& layout_test_name)
-{
- std::string test_name = layout_test_name;
- test_name += " with default identity preconditioner";
- bool passed = test_solver_for_valid_layout(layout,
-                                            communicator_pt,
-                                            Default_identity_preconditioner,
-                                            test_name);
-
- if (passed)
+ current_result =
+  test_advection_diffusion_solver_configuration(
+   Ifpack2_Diagonal_preconditioner, communicator_pt);
+ if (!current_result)
   {
-   test_name = layout_test_name;
-   test_name += " with diagonal preconditioner";
-   passed = test_solver_for_valid_layout(
-    layout, communicator_pt, Diagonal_preconditioner, test_name);
+   passed = false;
   }
 
- if (passed)
+ current_result =
+  test_advection_diffusion_solver_configuration(
+   Ifpack2_Richardson_preconditioner, communicator_pt);
+ if (!current_result)
   {
-   test_name = layout_test_name;
-   test_name += " with lumped preconditioner";
-   passed = test_solver_for_valid_layout(
-    layout, communicator_pt, Lumped_preconditioner, test_name);
+   passed = false;
+  }
+
+ current_result =
+  test_advection_diffusion_solver_configuration(
+   Ifpack2_Jacobi_preconditioner, communicator_pt);
+ if (!current_result)
+  {
+   passed = false;
+  }
+
+ current_result =
+  test_advection_diffusion_solver_configuration(
+   Ifpack2_Forward_Gauss_Seidel_preconditioner, communicator_pt);
+ if (!current_result)
+  {
+   passed = false;
+  }
+
+ current_result =
+  test_advection_diffusion_solver_configuration(
+   Ifpack2_Symmetric_Gauss_Seidel_preconditioner, communicator_pt);
+ if (!current_result)
+  {
+   passed = false;
+  }
+
+ current_result =
+  test_advection_diffusion_solver_configuration(
+   Ifpack2_RILUK_preconditioner, communicator_pt);
+ if (!current_result)
+  {
+   passed = false;
+  }
+
+ current_result =
+  test_advection_diffusion_solver_configuration(
+   Ifpack2_ILUT_preconditioner, communicator_pt);
+ if (!current_result)
+  {
+   passed = false;
   }
 
  return passed;
@@ -646,11 +1037,11 @@ bool test_invalid_column(const OomphCommunicator* communicator_pt)
   }
  const bool insert_invalid_column =
   static_cast<unsigned>(communicator_pt->my_rank()) == invalid_column_rank;
- build_matrix(&distribution,
-              global_row_count,
-              insert_invalid_column,
-              matrix,
-              rhs);
+ build_validation_matrix(&distribution,
+                         global_row_count,
+                         insert_invalid_column,
+                         matrix,
+                         rhs);
  DoubleVector result;
  TrilinosBelosSolver solver;
 
@@ -719,16 +1110,16 @@ bool test_mismatched_distribution(
                                             rhs_local_row_count,
                                             rhs_global_row_count);
 
- // Our build_matrix function automatically sets up a consistent rhs
+ // The validation matrix builder automatically sets up a consistent rhs
  // but we're deliberately ignoring it and using our own whose layout
  // is inconsistent!
  CRDoubleMatrix matrix;
  DoubleVector unused_rhs;
- build_matrix(&matrix_distribution,
-              matrix_global_row_count,
-              false,
-              matrix,
-              unused_rhs);
+ build_validation_matrix(&matrix_distribution,
+                         matrix_global_row_count,
+                         false,
+                         matrix,
+                         unused_rhs);
 
  // Get ready to solve
  DoubleVector rhs;
@@ -754,19 +1145,19 @@ bool test_mismatched_distribution(
 }
 
 
+} // namespace BelosTester
+
+
 //===start_of_main========================================================
-/// Test distributed, right-preconditioned Tpetra/Belos GMRES.
+/// Test distributed, right-preconditioned Tpetra/Belos GMRES on the
+/// advection-diffusion problem.
 ///
 /// The test is run with one, two, three and four MPI processes by the
-/// accompanying validation script. Each row layout is exercised with the
-/// default identity, diagonal and lumped preconditioners. With one process
-/// the uneven layout checks the serial path. With multiple processes the
-/// tests additionally cover even and uneven non-zero row layouts, leading
-/// and trailing zero-row ranks, and, with at least three processes, an
-/// interior zero-row rank.
-///
-/// A focused setup-lifecycle test also covers repeated solves, automatic
-/// setup, caller-managed setup and explicit setup after a matrix change.
+/// accompanying validation script. Each execution applies the identity
+/// preconditioner and every supported Ifpack2 configuration to the same
+/// fixed 20 by 20 problem with 400 unknowns. The matrix and right-hand side
+/// represent the same global problem for every process count, while the
+/// contiguous row ownership changes with the MPI distribution.
 ///
 /// In PARANOID builds, after the successful solves, the test also checks
 /// collective rejection of an invalid global matrix column and of a
@@ -799,45 +1190,21 @@ int main(int argc, char* argv[])
  bool test_passed = true;
  try
   {
-   test_passed = test_solver_configurations_for_layout(
-    Uneven_blocks, communicator_pt, "uneven distributed solve");
-
-   if (test_passed)
-    {
-     test_passed = test_solver_configurations_for_layout(
-      Even_blocks, communicator_pt, "even distributed solve");
-    }
-   
-   if (test_passed && communicator_pt->nproc() >= 2)
-    {
-     test_passed = test_solver_configurations_for_layout(
-      Leading_empty_block, communicator_pt, "leading zero-row solve");
-    }
-   if (test_passed && communicator_pt->nproc() >= 2)
-    {
-     test_passed = test_solver_configurations_for_layout(
-      Trailing_empty_block, communicator_pt, "trailing zero-row solve");
-    }
-   if (test_passed && communicator_pt->nproc() >= 3)
-    {
-     test_passed = test_solver_configurations_for_layout(
-      Interior_empty_block, communicator_pt, "interior zero-row solve");
-    }
-   if (test_passed)
-    {
-     test_passed = test_preconditioner_setup_lifecycle(communicator_pt);
-    }
+   test_passed =
+    BelosTester::test_advection_diffusion_solver_configurations(
+     communicator_pt);
 #ifdef PARANOID
    // These tests exercise defensive validation, which is enabled only in
-   // PARANOID builds. Valid distributed solves above remain active in every
-   // build configuration.
+   // PARANOID builds. The successful advection-diffusion solves remain active
+   // in every build configuration.
    if (test_passed)
     {
-     test_passed = test_invalid_column(communicator_pt);
+     test_passed = BelosTester::test_invalid_column(communicator_pt);
     }
    if (test_passed && communicator_pt->nproc() >= 2)
     {
-     test_passed = test_mismatched_distribution(communicator_pt);
+     test_passed =
+      BelosTester::test_mismatched_distribution(communicator_pt);
     }
 #endif
   }

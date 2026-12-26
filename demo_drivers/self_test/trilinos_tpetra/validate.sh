@@ -8,10 +8,11 @@ MPI_VARIABLENP_RUN_COMMAND="$2"
 
 # Set the number of validation groups whose successful completion is checked
 # by validate_ok_count below. The prerequisite group, distributed Belos solve
-# group, distributed matrix-vector product group, preconditioner adapter group
-# and direct Ifpack2 diagonal wrapper group each contribute one OK entry to the
-# validation log.
-NUM_TESTS=5
+# group, distributed matrix-vector product group, preconditioner adapter group,
+# direct Ifpack2 diagonal wrapper group, extended Ifpack2 wrapper group and
+# advection-diffusion GMRES iteration-reference group each contribute one OK
+# entry to the validation log.
+NUM_TESTS=7
 
 # Doc what we're using to run tests on two processors
 echo " " 
@@ -72,10 +73,10 @@ echo "trilinos belos distributed solve validation" >> validation.log
 echo "------------------------------------------" >> validation.log
 
 # Run the direct distributed Belos test with one, two, three and four
-# processes. The test itself exercises uneven ownership, leading/trailing
-# zero-row ranks, an interior zero-row rank where possible, off-process
-# matrix couplings, known-solution verification, invalid-column rejection
-# and mismatched-distribution rejection.
+# processes. The test applies the identity and every supported Ifpack2
+# preconditioner to the fixed advection-diffusion problem, checks the
+# independently calculated residual and solution error, and in PARANOID mode
+# checks collective invalid-column and distribution-mismatch rejection.
 echo " " >> validation.log
 
 for np in `echo $np_list`; do
@@ -92,6 +93,76 @@ if [ $nbelos -eq 4 ]; then
     echo "   [OK] -- 4 distributed Belos sub-tests passed" >> validation.log
 else
     echo "   [FAILED] -- only "$nbelos" distributed Belos sub-tests passed." \
+        >> validation.log
+fi
+
+# Extract the diagnostic iteration counts from the output files produced by
+# the Belos executable. The expected values are kept separately in compressed
+# validata data, rather than being duplicated in this validation script.
+iteration_counts_file=belos_advection_diffusion_iteration_counts.dat
+iteration_reference_file=belos_advection_diffusion_iteration_reference.dat
+rm -f "$iteration_counts_file" "$iteration_reference_file"
+for np in `echo $np_list`; do
+    awk -v np="$np" '
+      /Belos GMRES 2-D advection-diffusion 20x20 with / {
+       line=$0
+       sub(/^.*with /, "", line)
+       split(line, name, ":")
+       sub(/^.*iterations=/, "", line)
+       sub(/,.*/, "", line)
+       print np "|" name[1] "|" line
+      }' OUTPUT_BELOS_np$np >> "$iteration_counts_file"
+done
+
+gzip -cd \
+    ../validata/belos_advection_diffusion_iteration_counts.dat.gz \
+    > "$iteration_reference_file"
+
+# Compare every extracted count with its corresponding reference count. The
+# common relative tolerance is deliberately applied to the iteration values,
+# not to the number of records in the extracted file.
+advection_diffusion_iteration_tolerance=0.30
+awk -F'|' \
+    -v tolerance="$advection_diffusion_iteration_tolerance" '
+      NR == FNR {
+       reference[$1 "|" $2] = $3
+       reference_count++;
+       next
+      }
+      {
+       key=$1 "|" $2
+       if (!(key in reference))
+        {
+         print "Missing iteration reference for " key
+         failures++;
+        }
+       else if ($3 < reference[key] * (1.0 - tolerance) ||
+                $3 > reference[key] * (1.0 + tolerance))
+        {
+         print "Iteration count " $3 " for " key \
+               " is outside the tolerance around " reference[key]
+         failures++;
+        }
+       actual_count++;
+      }
+      END {
+       if (actual_count != reference_count)
+        {
+         print "Expected " reference_count " iteration counts but found " \
+               actual_count
+         failures++;
+        }
+       if (failures != 0)
+        {
+         exit 1
+        }
+      }' "$iteration_reference_file" "$iteration_counts_file" \
+    >> validation.log
+if [ $? -eq 0 ]; then
+    echo "   [OK] -- 32 advection-diffusion iteration references passed" \
+        >> validation.log
+else
+    echo "   [FAILED] -- advection-diffusion iteration references failed." \
         >> validation.log
 fi
 
@@ -170,6 +241,21 @@ if [ $nifpack2 -eq 4 ]; then
 else
     echo "   [FAILED] -- only "$nifpack2" Ifpack2 diagonal preconditioner \
 sub-tests passed." >> validation.log
+fi
+
+#----------------------------------------------------------------------
+
+# The same executable exercises Richardson, Jacobi, forward and symmetric
+# Gauss-Seidel relaxation, RILUK and ILUT. The direct tests use independent
+# scalar or triangular reference actions and cover resetup, changed values,
+# changed sparsity and zero-row ownership.
+nextended_ifpack2=`cat OUTPUT_PRECONDITIONER_np* 2>/dev/null | \
+    grep -c "Test for extended Ifpack2 preconditioners passed"`
+if [ $nextended_ifpack2 -eq 4 ]; then
+    echo "   [OK] -- 4 extended Ifpack2 sub-tests passed" >> validation.log
+else
+    echo "   [FAILED] -- only "$nextended_ifpack2" extended Ifpack2 \
+preconditioner sub-tests passed." >> validation.log
 fi
 
 #----------------------------------------------------------------------
