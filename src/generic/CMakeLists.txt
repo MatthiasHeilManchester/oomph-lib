@@ -341,8 +341,8 @@ elseif(OOMPH_HAS_NEW_TRILINOS)
             $<TARGET_PROPERTY:Kokkos::all_libs,INTERFACE_INCLUDE_DIRECTORIES>)
   set_source_files_properties(
     trilinos_belos_solver.cc trilinos_tpetra_preconditioner.cc
-    trilinos_ifpack2_preconditioner.cc
-    PROPERTIES COMPILE_DEFINITIONS KOKKOS_DEPENDENCE)
+    trilinos_ifpack2_preconditioner.cc PROPERTIES COMPILE_DEFINITIONS
+                                                  KOKKOS_DEPENDENCE)
 endif()
 
 if(OOMPH_HAS_MUMPS)
