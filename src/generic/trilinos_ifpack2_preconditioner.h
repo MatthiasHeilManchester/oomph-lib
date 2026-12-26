@@ -130,11 +130,10 @@ namespace oomph
     using TpetraVector = TpetraHelper::TpetraVector;
 
     /// Tpetra row-matrix type required by Ifpack2::Diagonal.
-    using TpetraRowMatrix =
-      Tpetra::RowMatrix<TpetraScalar,
-                        TpetraLocalOrdinal,
-                        TpetraGlobalOrdinal,
-                        TpetraNode>;
+    using TpetraRowMatrix = Tpetra::RowMatrix<TpetraScalar,
+                                              TpetraLocalOrdinal,
+                                              TpetraGlobalOrdinal,
+                                              TpetraNode>;
 
     /// Ifpack2 diagonal preconditioner type used by this wrapper.
     using Ifpack2Diagonal = Ifpack2::Diagonal<TpetraRowMatrix>;
@@ -149,11 +148,10 @@ namespace oomph
     using Ifpack2ILUT = Ifpack2::ILUT<TpetraRowMatrix>;
 
     /// Common Ifpack2 preconditioner interface retained after setup.
-    using Ifpack2Preconditioner =
-      Ifpack2::Preconditioner<TpetraScalar,
-                              TpetraLocalOrdinal,
-                              TpetraGlobalOrdinal,
-                              TpetraNode>;
+    using Ifpack2Preconditioner = Ifpack2::Preconditioner<TpetraScalar,
+                                                          TpetraLocalOrdinal,
+                                                          TpetraGlobalOrdinal,
+                                                          TpetraNode>;
 
     /// Constructor. No Tpetra or Ifpack2 state is created before setup().
     TrilinosIfpack2Preconditioner();
@@ -162,8 +160,8 @@ namespace oomph
     ~TrilinosIfpack2Preconditioner() override;
 
     /// Broken copy constructor.
-    TrilinosIfpack2Preconditioner(
-      const TrilinosIfpack2Preconditioner&) = delete;
+    TrilinosIfpack2Preconditioner(const TrilinosIfpack2Preconditioner&) =
+      delete;
 
     /// Broken assignment operator.
     void operator=(const TrilinosIfpack2Preconditioner&) = delete;
@@ -335,8 +333,7 @@ namespace oomph
                                const CRDoubleMatrix* cr_matrix_pt) const;
 
     /// Check selected algorithm parameters before Ifpack2 setup.
-    void validate_configuration(
-      const OomphCommunicator* communicator_pt) const;
+    void validate_configuration(const OomphCommunicator* communicator_pt) const;
 
     /// Check an input vector before constructing a Tpetra vector.
     void validate_application_inputs(const DoubleVector& r) const;

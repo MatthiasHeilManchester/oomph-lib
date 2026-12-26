@@ -155,7 +155,7 @@ namespace oomph
 
     bool local_validation_failed = false;
     std::string validation_error;
-    
+
     // Matrix must be a distributable linear algebra object
     if (matrix_pt == 0)
     {
@@ -232,8 +232,7 @@ namespace oomph
     if (Ifpack2_preconditioner_pt.is_null() || Tpetra_map_pt.is_null())
     {
       local_validation_failed = true;
-      validation_error =
-        "The Ifpack2 preconditioner has not been set up.";
+      validation_error = "The Ifpack2 preconditioner has not been set up.";
     }
     else if (!r.built())
     {
@@ -261,9 +260,8 @@ namespace oomph
              r.nrow_local() != distribution_pt()->nrow_local())
     {
       local_validation_failed = true;
-      validation_error =
-        "The input vector dimensions do not match the Ifpack2 "
-        "preconditioner distribution.";
+      validation_error = "The input vector dimensions do not match the Ifpack2 "
+                         "preconditioner distribution.";
     }
 
     validate_collectively(
@@ -317,8 +315,7 @@ namespace oomph
              Relaxation_sweeps > static_cast<unsigned>(INT_MAX))
     {
       local_validation_failed = true;
-      validation_error =
-        "The Ifpack2 relaxation sweep count is too large.";
+      validation_error = "The Ifpack2 relaxation sweep count is too large.";
     }
     else if (Preconditioner_type == RILUK &&
              RILUK_level_of_fill > static_cast<unsigned>(INT_MAX))
@@ -330,20 +327,17 @@ namespace oomph
              !std::isfinite(RILUK_relaxation_value))
     {
       local_validation_failed = true;
-      validation_error =
-        "The Ifpack2 RILUK relaxation value must be finite.";
+      validation_error = "The Ifpack2 RILUK relaxation value must be finite.";
     }
     else if (Preconditioner_type == ILUT &&
-             (!std::isfinite(ILUT_level_of_fill) ||
-              ILUT_level_of_fill < 1.0))
+             (!std::isfinite(ILUT_level_of_fill) || ILUT_level_of_fill < 1.0))
     {
       local_validation_failed = true;
       validation_error =
         "The Ifpack2 ILUT level of fill must be finite and at least 1.0.";
     }
     else if (Preconditioner_type == ILUT &&
-             (!std::isfinite(ILUT_drop_tolerance) ||
-              ILUT_drop_tolerance < 0.0))
+             (!std::isfinite(ILUT_drop_tolerance) || ILUT_drop_tolerance < 0.0))
     {
       local_validation_failed = true;
       validation_error =
@@ -354,8 +348,7 @@ namespace oomph
               !std::isfinite(Factorization_relative_threshold)))
     {
       local_validation_failed = true;
-      validation_error =
-        "Ifpack2 factorization thresholds must be finite.";
+      validation_error = "Ifpack2 factorization thresholds must be finite.";
     }
 
     validate_collectively(
@@ -494,11 +487,10 @@ namespace oomph
         ifpack2_parameters.set(
           "relaxation: damping factor",
           static_cast<TpetraScalar>(Relaxation_damping_factor));
-        ifpack2_parameters.set(
-          "relaxation: sweeps", static_cast<int>(Relaxation_sweeps));
-        ifpack2_parameters.set(
-          "relaxation: zero starting solution",
-          Relaxation_zero_starting_solution);
+        ifpack2_parameters.set("relaxation: sweeps",
+                               static_cast<int>(Relaxation_sweeps));
+        ifpack2_parameters.set("relaxation: zero starting solution",
+                               Relaxation_zero_starting_solution);
       }
       else if (Preconditioner_type == RILUK)
       {
@@ -508,9 +500,8 @@ namespace oomph
         // diagonal treatment. No overlap is exposed by RILUK.
         Ifpack2_preconditioner_pt =
           Teuchos::rcp(new Ifpack2RILUK(row_matrix_pt));
-        ifpack2_parameters.set(
-          "fact: iluk level-of-fill",
-          static_cast<int>(RILUK_level_of_fill));
+        ifpack2_parameters.set("fact: iluk level-of-fill",
+                               static_cast<int>(RILUK_level_of_fill));
         ifpack2_parameters.set(
           "fact: absolute threshold",
           static_cast<TpetraScalar>(Factorization_absolute_threshold));
@@ -531,12 +522,10 @@ namespace oomph
         // diagonals consistently with the RILUK interface.
         Ifpack2_preconditioner_pt =
           Teuchos::rcp(new Ifpack2ILUT(row_matrix_pt));
-        ifpack2_parameters.set(
-          "fact: ilut level-of-fill",
-          static_cast<TpetraScalar>(ILUT_level_of_fill));
-        ifpack2_parameters.set(
-          "fact: drop tolerance",
-          static_cast<TpetraScalar>(ILUT_drop_tolerance));
+        ifpack2_parameters.set("fact: ilut level-of-fill",
+                               static_cast<TpetraScalar>(ILUT_level_of_fill));
+        ifpack2_parameters.set("fact: drop tolerance",
+                               static_cast<TpetraScalar>(ILUT_drop_tolerance));
         ifpack2_parameters.set(
           "fact: absolute threshold",
           static_cast<TpetraScalar>(Factorization_absolute_threshold));
@@ -606,8 +595,7 @@ namespace oomph
       Teuchos::rcp(new TpetraVector(Tpetra_map_pt, false));
     Teuchos::ArrayRCP<TpetraScalar> tpetra_r_values =
       tpetra_r_pt->getDataNonConst();
-    for (unsigned local_index = 0; local_index < nrow_local;
-         ++local_index)
+    for (unsigned local_index = 0; local_index < nrow_local; ++local_index)
     {
       tpetra_r_values[local_index] =
         static_cast<TpetraScalar>(r.values_pt()[local_index]);
@@ -640,8 +628,7 @@ namespace oomph
     z.build(distribution_pt(), 0.0);
     Teuchos::ArrayRCP<const TpetraScalar> tpetra_z_values =
       tpetra_z_pt->getData();
-    for (unsigned local_index = 0; local_index < nrow_local;
-         ++local_index)
+    for (unsigned local_index = 0; local_index < nrow_local; ++local_index)
     {
       z.values_pt()[local_index] =
         static_cast<double>(tpetra_z_values[local_index]);
