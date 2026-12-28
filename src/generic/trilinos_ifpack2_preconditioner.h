@@ -74,8 +74,9 @@ namespace oomph
   /// damped diagonal correction and Gauss-Seidel applies damped triangular
   /// correction using updated values in the selected sweep direction.
   /// Symmetric Gauss-Seidel performs a forward and a backward sweep. The
-  /// number of sweeps and the initial iterate are controlled by the
-  /// corresponding Ifpack2 relaxation parameters.
+  /// number of sweeps is controlled by the corresponding Ifpack2 relaxation
+  /// parameter. Every application starts from zero because the wrapper
+  /// constructs a fresh zero-initialised Tpetra output vector.
   ///
   /// RILUK computes an incomplete local LU factorization with an integer
   /// level of fill. ILUT computes a thresholded incomplete local LU
@@ -241,27 +242,6 @@ namespace oomph
       return Relaxation_sweeps;
     }
 
-    /// Enable Ifpack2's "relaxation: zero starting solution" parameter.
-    ///
-    /// With the default setting, every application starts from zero rather
-    /// than from the values already present in the output vector.
-    void enable_relaxation_zero_starting_solution()
-    {
-      Relaxation_zero_starting_solution = true;
-    }
-
-    /// Disable a zero initial iterate for every relaxation application.
-    void disable_relaxation_zero_starting_solution()
-    {
-      Relaxation_zero_starting_solution = false;
-    }
-
-    /// Does relaxation applications start from zero?
-    bool relaxation_zero_starting_solution() const
-    {
-      return Relaxation_zero_starting_solution;
-    }
-
     /// Get/set the RILUK "fact: iluk level-of-fill" integer.
     ///
     /// This is the incomplete-factorization level k. The conservative default
@@ -361,9 +341,6 @@ namespace oomph
 
     /// Number of relaxation sweeps.
     unsigned Relaxation_sweeps;
-
-    /// Whether relaxation starts every application from zero.
-    bool Relaxation_zero_starting_solution;
 
     /// RILUK level of fill.
     unsigned RILUK_level_of_fill;

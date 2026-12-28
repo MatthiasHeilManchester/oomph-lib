@@ -302,6 +302,87 @@ namespace TestHelper
   }
 
   //===========================================================================
+  /// Check collectively whether every MPI process has changed ownership.
+  ///
+  /// LinearAlgebraDistribution equality includes the local ownership range,
+  /// so a local comparison is insufficient: one process may retain the same
+  /// rows while another process changes. The MPI minimum reduction ensures
+  /// that every process makes the same subsequent map-construction decision.
+  //===========================================================================
+  bool all_processes_have_different_ownership(
+    const LinearAlgebraDistribution& original_distribution,
+    const LinearAlgebraDistribution& candidate_distribution)
+  {
+    const OomphCommunicator* communicator_pt =
+      original_distribution.communicator_pt();
+    bool ownership_changed_on_every_process =
+      candidate_distribution != original_distribution;
+#ifdef OOMPH_HAS_MPI
+    if (communicator_pt->nproc() > 1)
+    {
+      int local_ownership_is_different = 0;
+      if (ownership_changed_on_every_process)
+      {
+        local_ownership_is_different = 1;
+      }
+      int global_ownership_is_different =
+        local_ownership_is_different;
+      MPI_Allreduce(&local_ownership_is_different,
+                    &global_ownership_is_different,
+                    1,
+                    MPI_INT,
+                    MPI_MIN,
+                    communicator_pt->mpi_comm());
+      ownership_changed_on_every_process =
+        (global_ownership_is_different != 0);
+    }
+#endif
+    return ownership_changed_on_every_process;
+  }
+
+  //===========================================================================
+  /// Build an alternative ownership distribution for repeated-setup tests.
+  ///
+  /// All processes first construct the leading-zero-row layout. If that
+  /// layout is not different from the original ownership on every process,
+  /// all processes construct the trailing-zero-row layout instead. The
+  /// fallback also handles tests whose initial layout already has a
+  /// leading zero-row process. In a serial build no ownership change is
+  /// possible, so the single process retains the same global distribution.
+  //===========================================================================
+  bool build_changed_distribution(
+    const LinearAlgebraDistribution& original_distribution,
+    LinearAlgebraDistribution& changed_distribution)
+  {
+    const OomphCommunicator* communicator_pt =
+      original_distribution.communicator_pt();
+    build_distribution(
+      Leading_zero_row_layout,
+      communicator_pt,
+      changed_distribution);
+
+    bool ownership_changed = all_processes_have_different_ownership(
+      original_distribution, changed_distribution);
+    if (!ownership_changed &&
+        communicator_pt->nproc() > 1)
+    {
+      build_distribution(
+        Trailing_zero_row_layout,
+        communicator_pt,
+        changed_distribution);
+
+      ownership_changed = all_processes_have_different_ownership(
+        original_distribution, changed_distribution);
+    }
+
+    if (communicator_pt->nproc() == 1)
+    {
+      return true;
+    }
+    return ownership_changed;
+  }
+
+  //===========================================================================
   /// Return the input value used by the independent preconditioner oracles.
   //===========================================================================
   double input_value(const unsigned& global_row,
@@ -518,9 +599,10 @@ namespace TestHelper
     // Test 1: Construct the baseline distributed diagonal problem and set
     // up the selected relaxation method. Every global row has a different
     // diagonal value, so the expected action is sensitive to the row number.
-    // Two sweeps, damping 0.5 and a zero starting solution are deliberately
-    // selected so that the reference action exercises the configured
-    // relaxation recurrence rather than a trivial one-step division.
+    // Two sweeps and damping 0.5 are deliberately selected so that the
+    // reference action exercises the configured relaxation recurrence rather
+    // than a trivial one-step division. The wrapper always starts relaxation
+    // from zero, matching the independent recurrence below.
     const double damping_factor = 0.5;
     const unsigned sweeps = 2;
     const double input_seed = 0.85;
@@ -546,7 +628,6 @@ namespace TestHelper
     }
     preconditioner.relaxation_damping_factor() = damping_factor;
     preconditioner.relaxation_sweeps() = sweeps;
-    preconditioner.enable_relaxation_zero_starting_solution();
     preconditioner.setup(&matrix);
 
     DoubleVector input(&distribution, 0.0);
@@ -658,13 +739,16 @@ namespace TestHelper
              passed;
 
     // Test 6: Replace both the matrix and its row distribution with an
-    // independently constructed uneven distribution. Recompute the input
-    // and expected output from the new global row numbers, then compare the
-    // result. This checks changed ownership, local indexing, output-map
-    // construction and participation by ranks that own no rows.
+    // ownership distribution that differs from the original one in MPI
+    // runs. Recompute the input and expected output from the new global row
+    // numbers, then compare the result. This checks changed ownership,
+    // local indexing, output-map construction and participation by ranks
+    // that own no rows.
     LinearAlgebraDistribution changed_distribution;
-    build_distribution(
-      Uneven_layout, distribution.communicator_pt(), changed_distribution);
+    if (!build_changed_distribution(distribution, changed_distribution))
+    {
+      passed = false;
+    }
     CRDoubleMatrix changed_distribution_matrix;
     build_diagonal_only_matrix(
       changed_distribution, changed_distribution_matrix, 5.0);
@@ -857,13 +941,16 @@ namespace TestHelper
                description + " changed sparsity") &&
              passed;
 
-    // Test 6: Rebuild the factorisation for an uneven row distribution and
-    // independently repeat forward substitution using the new global row
-    // numbers. The comparison checks changed ownership, local indexing,
-    // output-map construction and participation by zero-row ranks.
+    // Test 6: Rebuild the factorisation for a genuinely different row
+    // distribution in MPI runs and independently repeat forward
+    // substitution using the new global row numbers. The comparison checks
+    // changed ownership, local indexing, output-map construction and
+    // participation by zero-row ranks.
     LinearAlgebraDistribution changed_distribution;
-    build_distribution(
-      Uneven_layout, distribution.communicator_pt(), changed_distribution);
+    if (!build_changed_distribution(distribution, changed_distribution))
+    {
+      passed = false;
+    }
     CRDoubleMatrix changed_distribution_matrix;
     build_local_lower_triangular_matrix(
       changed_distribution, changed_distribution_matrix, 6.0, lower_value);
@@ -917,44 +1004,79 @@ namespace TestHelper
   bool test_extended_ifpack2_preconditioners(
     const LinearAlgebraDistribution& distribution)
   {
-    bool passed = test_ifpack2_relaxation(
+    bool passed = true;
+    // Each algorithm test performs collective Tpetra and Ifpack2 operations.
+    // Reconcile its numerical result before deciding whether every process
+    // may enter the next algorithm, so a rank-local failure cannot make the
+    // processes follow different collective call sequences.
+    bool current_result = test_ifpack2_relaxation(
       distribution,
       TrilinosIfpack2Preconditioner::Richardson,
       "Ifpack2 Richardson");
-    if (passed)
+    current_result = collective_test_result(
+      current_result,
+      distribution.communicator_pt(),
+      "Ifpack2 Richardson");
+    passed = current_result && passed;
+    if (current_result)
     {
-      passed = test_ifpack2_relaxation(
+      current_result = test_ifpack2_relaxation(
         distribution,
         TrilinosIfpack2Preconditioner::Jacobi,
         "Ifpack2 Jacobi");
+      current_result = collective_test_result(
+        current_result,
+        distribution.communicator_pt(),
+        "Ifpack2 Jacobi");
+      passed = current_result && passed;
     }
-    if (passed)
+    if (current_result)
     {
-      passed = test_ifpack2_relaxation(
+      current_result = test_ifpack2_relaxation(
         distribution,
         TrilinosIfpack2Preconditioner::Forward_Gauss_Seidel,
         "Ifpack2 forward Gauss-Seidel");
+      current_result = collective_test_result(
+        current_result,
+        distribution.communicator_pt(),
+        "Ifpack2 forward Gauss-Seidel");
+      passed = current_result && passed;
     }
-    if (passed)
+    if (current_result)
     {
-      passed = test_ifpack2_relaxation(
+      current_result = test_ifpack2_relaxation(
         distribution,
         TrilinosIfpack2Preconditioner::Symmetric_Gauss_Seidel,
         "Ifpack2 symmetric Gauss-Seidel");
+      current_result = collective_test_result(
+        current_result,
+        distribution.communicator_pt(),
+        "Ifpack2 symmetric Gauss-Seidel");
+      passed = current_result && passed;
     }
-    if (passed)
+    if (current_result)
     {
-      passed = test_ifpack2_factorization(
+      current_result = test_ifpack2_factorization(
         distribution,
         TrilinosIfpack2Preconditioner::RILUK,
         "Ifpack2 RILUK");
+      current_result = collective_test_result(
+        current_result,
+        distribution.communicator_pt(),
+        "Ifpack2 RILUK");
+      passed = current_result && passed;
     }
-    if (passed)
+    if (current_result)
     {
-      passed = test_ifpack2_factorization(
+      current_result = test_ifpack2_factorization(
         distribution,
         TrilinosIfpack2Preconditioner::ILUT,
         "Ifpack2 ILUT");
+      current_result = collective_test_result(
+        current_result,
+        distribution.communicator_pt(),
+        "Ifpack2 ILUT");
+      passed = current_result && passed;
     }
     return passed;
   }

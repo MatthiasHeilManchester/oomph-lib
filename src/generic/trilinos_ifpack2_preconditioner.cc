@@ -53,7 +53,6 @@ namespace oomph
       Preconditioner_type(Diagonal),
       Relaxation_damping_factor(1.0),
       Relaxation_sweeps(1),
-      Relaxation_zero_starting_solution(true),
       RILUK_level_of_fill(0),
       RILUK_relaxation_value(0.0),
       ILUT_level_of_fill(1.0),
@@ -480,9 +479,11 @@ namespace oomph
         {
           relaxation_type = "Symmetric Gauss-Seidel";
         }
-        // These are the exact Trilinos 17 Ifpack2 parameter names. A zero
-        // starting solution makes each apply() a fixed action of the input
-        // vector; disabling it instead reuses the output vector's contents.
+        // These are the exact Trilinos 17 Ifpack2 parameter names. The
+        // wrapper always requests a zero starting solution because
+        // preconditioner_solve() constructs a fresh zero-initialised output
+        // vector for every application. This gives the public wrapper a
+        // fixed action that does not depend on the caller's previous output.
         ifpack2_parameters.set("relaxation: type", relaxation_type);
         ifpack2_parameters.set(
           "relaxation: damping factor",
@@ -490,7 +491,7 @@ namespace oomph
         ifpack2_parameters.set("relaxation: sweeps",
                                static_cast<int>(Relaxation_sweeps));
         ifpack2_parameters.set("relaxation: zero starting solution",
-                               Relaxation_zero_starting_solution);
+                               true);
       }
       else if (Preconditioner_type == RILUK)
       {

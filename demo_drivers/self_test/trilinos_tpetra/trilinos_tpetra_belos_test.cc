@@ -223,19 +223,19 @@ std::string preconditioner_parameter_description(
  }
  else if (kind == Ifpack2_Richardson_preconditioner)
  {
-  return "damping=0.1, sweeps=2, zero-start=true";
+  return "damping=0.1, sweeps=2";
  }
  else if (kind == Ifpack2_Jacobi_preconditioner)
  {
-  return "damping=1, sweeps=2, zero-start=true";
+  return "damping=1, sweeps=2";
  }
  else if (kind == Ifpack2_Forward_Gauss_Seidel_preconditioner)
  {
-  return "damping=1, sweeps=1, zero-start=true";
+  return "damping=1, sweeps=1";
  }
  else if (kind == Ifpack2_Symmetric_Gauss_Seidel_preconditioner)
  {
-  return "damping=1, sweeps=1, zero-start=true";
+  return "damping=1, sweeps=1";
  }
  else if (kind == Ifpack2_RILUK_preconditioner)
  {
@@ -271,28 +271,24 @@ void configure_ifpack2_preconditioner(
   ifpack2_preconditioner.set_preconditioner_richardson();
   ifpack2_preconditioner.relaxation_damping_factor() = 0.1;
   ifpack2_preconditioner.relaxation_sweeps() = 2;
-  ifpack2_preconditioner.enable_relaxation_zero_starting_solution();
  }
  else if (kind == Ifpack2_Jacobi_preconditioner)
  {
   ifpack2_preconditioner.set_preconditioner_jacobi();
   ifpack2_preconditioner.relaxation_damping_factor() = 1.0;
   ifpack2_preconditioner.relaxation_sweeps() = 2;
-  ifpack2_preconditioner.enable_relaxation_zero_starting_solution();
  }
  else if (kind == Ifpack2_Forward_Gauss_Seidel_preconditioner)
  {
   ifpack2_preconditioner.set_preconditioner_forward_gauss_seidel();
   ifpack2_preconditioner.relaxation_damping_factor() = 1.0;
   ifpack2_preconditioner.relaxation_sweeps() = 1;
-  ifpack2_preconditioner.enable_relaxation_zero_starting_solution();
  }
  else if (kind == Ifpack2_Symmetric_Gauss_Seidel_preconditioner)
  {
   ifpack2_preconditioner.set_preconditioner_symmetric_gauss_seidel();
   ifpack2_preconditioner.relaxation_damping_factor() = 1.0;
   ifpack2_preconditioner.relaxation_sweeps() = 1;
-  ifpack2_preconditioner.enable_relaxation_zero_starting_solution();
  }
  else if (kind == Ifpack2_RILUK_preconditioner)
  {
@@ -692,6 +688,54 @@ void build_validation_matrix(const LinearAlgebraDistribution* distribution_pt,
 
 
 //=======================================================================
+/// Check the structural properties of a Belos result without distributed
+/// numerical operations.
+///
+/// This phase checks only local object state and distribution metadata. It
+/// must be reconciled collectively before any rank enters residual
+/// calculation or a distributed norm. In particular, comparing the
+/// LinearAlgebraDistribution objects also checks their communicator,
+/// global-size and ownership information.
+/// Returns true for locally valid result structure; false otherwise.
+//=======================================================================
+bool check_solver_result_structure(
+ const DoubleVector& result,
+ const DoubleVector& known_solution,
+ const LinearAlgebraDistribution& distribution,
+ const std::string& test_name)
+{
+ bool passed = true;
+ if (!distribution.built())
+ {
+  passed = false;
+ }
+ else if (!result.built() || result.distribution_pt() == 0 ||
+          !known_solution.built() || known_solution.distribution_pt() == 0)
+ {
+  passed = false;
+ }
+ else if (!result.distribution_pt()->built() ||
+          !known_solution.distribution_pt()->built() ||
+          *result.distribution_pt() != distribution ||
+          *known_solution.distribution_pt() != distribution ||
+          result.nrow() != distribution.nrow() ||
+          result.nrow_local() != distribution.nrow_local() ||
+          known_solution.nrow() != distribution.nrow() ||
+          known_solution.nrow_local() != distribution.nrow_local())
+ {
+  passed = false;
+ }
+
+ if (!passed)
+ {
+  oomph_info << "Invalid Belos result structure for " << test_name
+             << std::endl;
+ }
+ return passed;
+}
+
+
+//=======================================================================
 /// Calculate independent residual and known-solution error metrics.
 ///
 /// The residual is formed with the original oomph-lib CRDoubleMatrix:
@@ -773,59 +817,41 @@ bool check_solver_result(
    passed = false;
   }
 
- if (!result.built() || result.distribution_pt() == 0 ||
-     !known_solution.built() || known_solution.distribution_pt() == 0)
+ // Structural validation has already been reconciled collectively. Every
+ // rank therefore enters these distributed numerical checks together.
+ const unsigned nrow_local = distribution.nrow_local();
+ // Was the solve sufficiently accurate at every locally owned row?
+ for (unsigned local_row = 0; local_row < nrow_local;
+      ++local_row)
   {
-   passed = false;
-  }
- else
-  {
-   const unsigned nrow_local = distribution.nrow_local();
-   if (*result.distribution_pt() != distribution ||
-       result.nrow() != distribution.nrow() ||
-       result.nrow_local() != nrow_local ||
-       *known_solution.distribution_pt() != distribution ||
-       known_solution.nrow() != distribution.nrow() ||
-       known_solution.nrow_local() != nrow_local)
+   const double error =
+    std::fabs(result.values_pt()[local_row] -
+              known_solution.values_pt()[local_row]);
+   if (!std::isfinite(result.values_pt()[local_row]) ||
+       !std::isfinite(known_solution.values_pt()[local_row]) ||
+       !std::isfinite(error) || error > 1.0e-8)
     {
      passed = false;
     }
-   else
-    {
-     // Was the solve sufficiently accurate at every locally owned row?
-     for (unsigned local_row = 0; local_row < nrow_local;
-          ++local_row)
-      {
-       const double error =
-        std::fabs(result.values_pt()[local_row] -
-                  known_solution.values_pt()[local_row]);
-       if (!std::isfinite(result.values_pt()[local_row]) ||
-           !std::isfinite(known_solution.values_pt()[local_row]) ||
-           !std::isfinite(error) || error > 1.0e-8)
-        {
-         passed = false;
-        }
-      }
+ }
 
-     calculate_solver_metrics(matrix,
-                              rhs,
-                              result,
-                              known_solution,
-                              residual_norm,
-                              relative_residual,
-                              solution_error_norm,
-                              relative_solution_error);
-     if (!std::isfinite(residual_norm) ||
-         !std::isfinite(relative_residual) ||
-         !std::isfinite(solution_error_norm) ||
-         !std::isfinite(relative_solution_error) ||
-         relative_residual > 1.0e-10 ||
-         relative_solution_error > 1.0e-8)
-      {
-       passed = false;
-      }
-    }
-  }
+ calculate_solver_metrics(matrix,
+                          rhs,
+                          result,
+                          known_solution,
+                          residual_norm,
+                          relative_residual,
+                          solution_error_norm,
+                          relative_solution_error);
+ if (!std::isfinite(residual_norm) ||
+     !std::isfinite(relative_residual) ||
+     !std::isfinite(solution_error_norm) ||
+     !std::isfinite(relative_solution_error) ||
+     relative_residual > 1.0e-10 ||
+     relative_solution_error > 1.0e-8)
+  {
+   passed = false;
+ }
 
  if (!test_name.empty())
   {
@@ -861,26 +887,6 @@ bool test_advection_diffusion_solver_configuration(
  const PreconditionerKind& preconditioner_kind,
  const OomphCommunicator* communicator_pt)
 {
- LinearAlgebraDistribution distribution;
- build_advection_diffusion_distribution(communicator_pt, distribution);
-
- CRDoubleMatrix matrix;
- DoubleVector rhs;
- DoubleVector known_solution;
- build_advection_diffusion_problem(
-  distribution, matrix, rhs, known_solution);
-
- DoubleVector result;
- TrilinosBelosSolver solver;
- solver.tolerance() = Belos_test_tolerance;
- solver.max_iter() = Advection_diffusion_max_iter;
- TrilinosIfpack2Preconditioner ifpack2_preconditioner;
- if (preconditioner_kind != Default_identity_preconditioner)
-  {
-   configure_ifpack2_preconditioner(
-    solver, ifpack2_preconditioner, preconditioner_kind);
-  }
-
  std::string test_name = "2-D advection-diffusion 20x20 with ";
  test_name += preconditioner_kind_name(preconditioner_kind);
  const std::string parameter_description =
@@ -889,7 +895,42 @@ bool test_advection_diffusion_solver_configuration(
  bool local_success = true;
  try
   {
+   LinearAlgebraDistribution distribution;
+   build_advection_diffusion_distribution(communicator_pt, distribution);
+
+   CRDoubleMatrix matrix;
+   DoubleVector rhs;
+   DoubleVector known_solution;
+   build_advection_diffusion_problem(
+    distribution, matrix, rhs, known_solution);
+
+   DoubleVector result;
+   TrilinosBelosSolver solver;
+   solver.tolerance() = Belos_test_tolerance;
+   solver.max_iter() = Advection_diffusion_max_iter;
+   TrilinosIfpack2Preconditioner ifpack2_preconditioner;
+   if (preconditioner_kind != Default_identity_preconditioner)
+   {
+    configure_ifpack2_preconditioner(
+     solver, ifpack2_preconditioner, preconditioner_kind);
+   }
+
    solver.solve(&matrix, rhs, result);
+
+   const bool local_structure_valid =
+    check_solver_result_structure(
+     result, known_solution, distribution, test_name);
+   const bool structure_valid = collective_test_result(
+    local_structure_valid,
+    communicator_pt,
+    test_name + " structural validation");
+   if (!structure_valid)
+   {
+    // Every rank received the same collective result, so every rank leaves
+    // this configuration without entering the distributed numerical phase.
+    return false;
+   }
+
    local_success =
     check_solver_result(matrix,
                         rhs,
@@ -900,17 +941,25 @@ bool test_advection_diffusion_solver_configuration(
                         test_name,
                         parameter_description,
                         Advection_diffusion_max_iter);
-  }
+ }
  catch (const std::exception& error)
   {
-   local_success = false;
    oomph_info << "Unexpected advection-diffusion Belos exception: "
               << error.what() << std::endl;
-  }
+#ifdef OOMPH_HAS_MPI
+   // A rank-local exception may occur while another rank remains inside a
+   // solver or Tpetra collective. Do not attempt a recovery reduction.
+   if (communicator_pt->nproc() > 1)
+   {
+    MPI_Abort(communicator_pt->mpi_comm(), 1);
+    return false;
+   }
+#endif
+   local_success = false;
+ }
 
  return collective_test_result(local_success, communicator_pt, test_name);
 }
-
 
 //=======================================================================
 /// Run every requested preconditioner on the advection-diffusion problem.
@@ -1212,6 +1261,16 @@ int main(int argc, char* argv[])
   {
    oomph_info << "Distributed Belos test exception: " << error.what()
               << std::endl;
+#ifdef OOMPH_HAS_MPI
+   // An unexpected exception may leave another rank inside a solver or
+   // Tpetra collective. In a genuinely distributed run, terminate the MPI
+   // job rather than attempting a recovery reduction.
+   if (communicator_pt->nproc() > 1)
+    {
+     MPI_Abort(communicator_pt->mpi_comm(), 1);
+     return 1;
+    }
+#endif
    test_passed = false;
   }
 

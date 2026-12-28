@@ -14,9 +14,10 @@ MPI_VARIABLENP_RUN_COMMAND="$2"
 # entry to the validation log.
 NUM_TESTS=7
 
-# Doc what we're using to run tests on two processors
+# Document what we're using to run the tests.
 echo " " 
-echo "Running trilinos tpetra test with mpi run comand: " $MPI_RUN_COMMAND
+echo "Running trilinos tpetra test with mpi run command: " \
+    "$MPI_VARIABLENP_RUN_COMMAND"
 echo " " 
 
 # Setup validation directory
@@ -31,12 +32,21 @@ cd Validation
 
 
 # First validate the Tpetra runtime, communicator and distribution
-# prerequisites. Each of the four process counts is tested with both the
-# oomph-lib-owned and externally supplied communicator configurations.
-# There are therefore eight prerequisite executions in total.
+# prerequisites. MPI-enabled builds are tested with each of the four process
+# counts and with both the oomph-lib-owned and externally supplied communicator
+# configurations. A genuinely non-MPI executable cannot represent different
+# process counts, so it is run once and compared only with the serial result.
 #---------------------------------
 echo "Running trilinos tpetra tests "
-np_list="1 2 3 4"
+if test -n "$MPI_VARIABLENP_RUN_COMMAND"; then
+    np_list="1 2 3 4"
+    number_of_process_counts=4
+else
+    np_list="1"
+    number_of_process_counts=1
+fi
+expected_prerequisite_tests=$((2 * number_of_process_counts))
+expected_iteration_reference_count=$((8 * number_of_process_counts))
 for np in `echo $np_list`; do
     MPI_RUN_COMMAND=`echo $MPI_VARIABLENP_RUN_COMMAND | sed -e "s/OOMPHNP/$np/g"`
     echo "mpi run command: " $MPI_RUN_COMMAND
@@ -60,8 +70,9 @@ echo "  " `pwd` >> validation.log
 echo " " >> validation.log
 npass=`cat OUTPUT_owned_np* OUTPUT_external_np* 2>/dev/null | grep -c "Test for tepetra setup passed"`
 
-if [ $npass -eq 8 ]; then
-    echo "   [OK] -- 8 sub-tests passed" >> validation.log
+if [ $npass -eq $expected_prerequisite_tests ]; then
+    echo "   [OK] -- "$expected_prerequisite_tests" sub-tests passed" \
+        >> validation.log
 else
     echo "   [FAILED] -- only "$npass" sub-tests passed." >> validation.log
 fi
@@ -89,8 +100,9 @@ for np in `echo $np_list`; do
 done
 
 nbelos=`cat OUTPUT_BELOS_np* 2>/dev/null | grep -c "Test for distributed belos gmres passed"`
-if [ $nbelos -eq 4 ]; then
-    echo "   [OK] -- 4 distributed Belos sub-tests passed" >> validation.log
+if [ $nbelos -eq $number_of_process_counts ]; then
+    echo "   [OK] -- "$number_of_process_counts" distributed Belos sub-tests passed" \
+        >> validation.log
 else
     echo "   [FAILED] -- only "$nbelos" distributed Belos sub-tests passed." \
         >> validation.log
@@ -120,11 +132,22 @@ gzip -cd \
 
 # Compare every extracted count with its corresponding reference count. The
 # common relative tolerance is deliberately applied to the iteration values,
-# not to the number of records in the extracted file.
+# not to the number of records in the extracted file. A serial executable uses
+# only the rank-one records from the same compressed reference file; it must
+# not be compared with the rank-two, rank-three and rank-four MPI records
+# produced by different ownership distributions.
 advection_diffusion_iteration_tolerance=0.30
 awk -F'|' \
-    -v tolerance="$advection_diffusion_iteration_tolerance" '
+    -v tolerance="$advection_diffusion_iteration_tolerance" \
+    -v allowed_process_counts="$np_list" '
+      BEGIN {
+       split(allowed_process_counts, allowed, " ")
+      }
       NR == FNR {
+       if (!($1 in allowed))
+        {
+         next
+        }
        reference[$1 "|" $2] = $3
        reference_count++;
        next
@@ -159,7 +182,8 @@ awk -F'|' \
       }' "$iteration_reference_file" "$iteration_counts_file" \
     >> validation.log
 if [ $? -eq 0 ]; then
-    echo "   [OK] -- 32 advection-diffusion iteration references passed" \
+    echo "   [OK] -- "$expected_iteration_reference_count" advection-diffusion" \
+        "iteration references passed" \
         >> validation.log
 else
     echo "   [FAILED] -- advection-diffusion iteration references failed." \
@@ -188,8 +212,8 @@ done
 
 nmatvec=`cat OUTPUT_MATVEC_np* 2>/dev/null | \
     grep -c "Test for distributed Tpetra matrix-vector products passed"`
-if [ $nmatvec -eq 4 ]; then
-    echo "   [OK] -- 4 distributed Tpetra matrix-vector product sub-tests passed" \
+if [ $nmatvec -eq $number_of_process_counts ]; then
+    echo "   [OK] -- "$number_of_process_counts" distributed Tpetra matrix-vector product sub-tests passed" \
         >> validation.log
 else
     echo "   [FAILED] -- only "$nmatvec" distributed Tpetra matrix-vector product \
@@ -219,8 +243,8 @@ done
 
 npreconditioner=`cat OUTPUT_PRECONDITIONER_np* 2>/dev/null | \
     grep -c "Test for Tpetra preconditioner operator passed"`
-if [ $npreconditioner -eq 4 ]; then
-    echo "   [OK] -- 4 Tpetra preconditioner adapter sub-tests passed" \
+if [ $npreconditioner -eq $number_of_process_counts ]; then
+    echo "   [OK] -- "$number_of_process_counts" Tpetra preconditioner adapter sub-tests passed" \
         >> validation.log
 else
     echo "   [FAILED] -- only "$npreconditioner" Tpetra preconditioner adapter \
@@ -235,8 +259,8 @@ fi
 # changed values, changed sparsity and zero-row ownership.
 nifpack2=`cat OUTPUT_PRECONDITIONER_np* 2>/dev/null | \
     grep -c "Test for Ifpack2 diagonal preconditioner passed"`
-if [ $nifpack2 -eq 4 ]; then
-    echo "   [OK] -- 4 Ifpack2 diagonal preconditioner sub-tests passed" \
+if [ $nifpack2 -eq $number_of_process_counts ]; then
+    echo "   [OK] -- "$number_of_process_counts" Ifpack2 diagonal preconditioner sub-tests passed" \
         >> validation.log
 else
     echo "   [FAILED] -- only "$nifpack2" Ifpack2 diagonal preconditioner \
@@ -251,8 +275,9 @@ fi
 # changed sparsity and zero-row ownership.
 nextended_ifpack2=`cat OUTPUT_PRECONDITIONER_np* 2>/dev/null | \
     grep -c "Test for extended Ifpack2 preconditioners passed"`
-if [ $nextended_ifpack2 -eq 4 ]; then
-    echo "   [OK] -- 4 extended Ifpack2 sub-tests passed" >> validation.log
+if [ $nextended_ifpack2 -eq $number_of_process_counts ]; then
+    echo "   [OK] -- "$number_of_process_counts" extended Ifpack2 sub-tests passed" \
+        >> validation.log
 else
     echo "   [FAILED] -- only "$nextended_ifpack2" extended Ifpack2 \
 preconditioner sub-tests passed." >> validation.log
