@@ -490,8 +490,7 @@ namespace oomph
           static_cast<TpetraScalar>(Relaxation_damping_factor));
         ifpack2_parameters.set("relaxation: sweeps",
                                static_cast<int>(Relaxation_sweeps));
-        ifpack2_parameters.set("relaxation: zero starting solution",
-                               true);
+        ifpack2_parameters.set("relaxation: zero starting solution", true);
       }
       else if (Preconditioner_type == RILUK)
       {
