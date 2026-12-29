@@ -10,7 +10,7 @@ MPI_VARIABLENP_RUN_COMMAND="$2"
 # by validate_ok_count below. The prerequisite group, distributed Belos solve
 # group, distributed matrix-vector product group, preconditioner adapter group,
 # direct Ifpack2 diagonal wrapper group, extended Ifpack2 wrapper group and
-# advection-diffusion GMRES iteration-reference group each contribute one OK
+# advection-diffusion Belos iteration-reference group each contribute one OK
 # entry to the validation log.
 NUM_TESTS=7
 
@@ -46,7 +46,14 @@ else
     number_of_process_counts=1
 fi
 expected_prerequisite_tests=$((2 * number_of_process_counts))
-expected_iteration_reference_count=$((8 * number_of_process_counts))
+# BiCGStab with the unchanged Richardson parameters is still executed and
+# reported. It contributes no iteration reference because it is expected to
+# stop without convergence. The C++ test accepts that case only when Belos
+# reports MaxItersReached or BreakdownDetected; another termination status
+# remains a test failure. Consequently, only the seven successful BiCGStab
+# configurations contribute iteration references: eight GMRES, seven BiCGStab
+# and two CG configurations.
+expected_iteration_reference_count=$((17 * number_of_process_counts))
 for np in `echo $np_list`; do
     MPI_RUN_COMMAND=`echo $MPI_VARIABLENP_RUN_COMMAND | sed -e "s/OOMPHNP/$np/g"`
     echo "mpi run command: " $MPI_RUN_COMMAND
@@ -84,10 +91,11 @@ echo "trilinos belos distributed solve validation" >> validation.log
 echo "------------------------------------------" >> validation.log
 
 # Run the direct distributed Belos test with one, two, three and four
-# processes. The test applies the identity and every supported Ifpack2
-# preconditioner to the fixed advection-diffusion problem, checks the
-# independently calculated residual and solution error, and in PARANOID mode
-# checks collective invalid-column and distribution-mismatch rejection.
+# processes. The test applies every mathematically appropriate preconditioner
+# for GMRES, CG and BiCGStab to the shared fixed advection-diffusion problems,
+# checks the independently calculated residual and solution error, and in
+# PARANOID mode checks collective invalid-column and distribution-mismatch
+# rejection.
 echo " " >> validation.log
 
 for np in `echo $np_list`; do
@@ -99,7 +107,8 @@ for np in `echo $np_list`; do
     fi
 done
 
-nbelos=`cat OUTPUT_BELOS_np* 2>/dev/null | grep -c "Test for distributed belos gmres passed"`
+nbelos=`cat OUTPUT_BELOS_np* 2>/dev/null | \
+    grep -c "Test for distributed belos Krylov solvers passed"`
 if [ $nbelos -eq $number_of_process_counts ]; then
     echo "   [OK] -- "$number_of_process_counts" distributed Belos sub-tests passed" \
         >> validation.log
@@ -108,21 +117,35 @@ else
         >> validation.log
 fi
 
-# Extract the diagnostic iteration counts from the output files produced by
-# the Belos executable. The expected values are kept separately in compressed
-# validata data, rather than being duplicated in this validation script.
+# Extract the diagnostic iteration counts for converged configurations from
+# the output files produced by the Belos executable. Non-converged
+# configurations remain visible in the output. Unexpected non-convergence
+# determines the Belos test result, but non-converged configurations are not
+# valid sources for regression references. The expected values are kept
+# separately in compressed validata data, rather than being duplicated in this
+# validation script.
 iteration_counts_file=belos_advection_diffusion_iteration_counts.dat
 iteration_reference_file=belos_advection_diffusion_iteration_reference.dat
 rm -f "$iteration_counts_file" "$iteration_reference_file"
 for np in `echo $np_list`; do
     awk -v np="$np" '
-      /Belos GMRES 2-D advection-diffusion 20x20 with / {
+      /Belos (GMRES|CG|BiCGStab) 2-D advection-diffusion 20x20 with / {
        line=$0
+       sub(/^.*Belos /, "", line)
+       split(line, fields, " ")
+       solver=fields[1]
+       convergence=line
+       sub(/^.*converged=/, "", convergence)
+       sub(/,.*/, "", convergence)
+       if (convergence != 1)
+        {
+         next
+        }
        sub(/^.*with /, "", line)
        split(line, name, ":")
        sub(/^.*iterations=/, "", line)
        sub(/,.*/, "", line)
-       print np "|" name[1] "|" line
+       print np "|" solver "|" name[1] "|" line
       }' OUTPUT_BELOS_np$np >> "$iteration_counts_file"
 done
 
@@ -130,12 +153,12 @@ gzip -cd \
     ../validata/belos_advection_diffusion_iteration_counts.dat.gz \
     > "$iteration_reference_file"
 
-# Compare every extracted count with its corresponding reference count. The
-# common relative tolerance is deliberately applied to the iteration values,
-# not to the number of records in the extracted file. A serial executable uses
-# only the rank-one records from the same compressed reference file; it must
-# not be compared with the rank-two, rank-three and rank-four MPI records
-# produced by different ownership distributions.
+# Compare every extracted count with its corresponding solver/preconditioner
+# reference count. The common relative tolerance is deliberately applied to
+# the iteration values, not to the number of records in the extracted file. A
+# serial executable uses only the rank-one records from the same compressed
+# reference file; it must not be compared with the rank-two, rank-three and
+# rank-four MPI records produced by different ownership distributions.
 advection_diffusion_iteration_tolerance=0.30
 awk -F'|' \
     -v tolerance="$advection_diffusion_iteration_tolerance" \
@@ -148,21 +171,21 @@ awk -F'|' \
         {
          next
         }
-       reference[$1 "|" $2] = $3
+       reference[$1 "|" $2 "|" $3] = $4
        reference_count++;
        next
       }
       {
-       key=$1 "|" $2
+       key=$1 "|" $2 "|" $3
        if (!(key in reference))
         {
          print "Missing iteration reference for " key
          failures++;
         }
-       else if ($3 < reference[key] * (1.0 - tolerance) ||
-                $3 > reference[key] * (1.0 + tolerance))
+       else if ($4 < reference[key] * (1.0 - tolerance) ||
+                $4 > reference[key] * (1.0 + tolerance))
         {
-         print "Iteration count " $3 " for " key \
+         print "Iteration count " $4 " for " key \
                " is outside the tolerance around " reference[key]
          failures++;
         }

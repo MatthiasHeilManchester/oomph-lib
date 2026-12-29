@@ -36,7 +36,10 @@
 #endif
 
 #include "BelosLinearProblem.hpp"
+#include "BelosBiCGStabSolMgr.hpp"
+#include "BelosBlockCGSolMgr.hpp"
 #include "BelosPseudoBlockGmresSolMgr.hpp"
+#include "BelosSolverManager.hpp"
 #include "BelosTypes.hpp"
 #include "Teuchos_DefaultSerialComm.hpp"
 #include "Teuchos_ParameterList.hpp"
@@ -85,8 +88,14 @@ namespace oomph
       CrsMatrix<BelosScalar, BelosLocalOrdinal, BelosGlobalOrdinal, BelosNode>;
     using BelosLinearProblem =
       Belos::LinearProblem<BelosScalar, BelosMultiVector, BelosOperator>;
-    using SolverManager = Belos::
+    using BelosSolverManager =
+      Belos::SolverManager<BelosScalar, BelosMultiVector, BelosOperator>;
+    using GmresSolverManager = Belos::
       PseudoBlockGmresSolMgr<BelosScalar, BelosMultiVector, BelosOperator>;
+    using CGSolverManager =
+      Belos::BlockCGSolMgr<BelosScalar, BelosMultiVector, BelosOperator>;
+    using BiCGStabSolverManager =
+      Belos::BiCGStabSolMgr<BelosScalar, BelosMultiVector, BelosOperator>;
 
 
     /// Check a local validation result on all MPI processes before any
@@ -127,6 +136,51 @@ namespace oomph
         }
         throw OomphLibError(
           error, OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
+      }
+    }
+
+
+    /// Return a readable description of a Belos solver return status.
+    std::string return_type_description(const Belos::ReturnType& return_type)
+    {
+      const int return_type_value = static_cast<int>(return_type);
+      switch (return_type_value)
+      {
+        case Belos::Converged:
+          return "converged";
+
+        case Belos::Unconverged:
+          return "unconverged";
+
+        case Belos::MaxItersReached:
+          return "maximum iterations reached";
+
+        case Belos::MaxRestartsReached:
+          return "maximum restarts reached";
+
+        case Belos::OrthonormFailure:
+          return "orthonormalization failure";
+
+        case Belos::NaNDetected:
+          return "NaN detected";
+
+        case Belos::BreakdownDetected:
+          return "breakdown detected";
+
+        case Belos::LossOfAccuracyDetected:
+          return "loss of accuracy detected";
+
+        case Belos::NonspecificException:
+          return "nonspecific solver exception";
+
+        case Belos::InconsistentState:
+          return "inconsistent solver state";
+
+        case Belos::Undetermined:
+          return "undetermined";
+
+        default:
+          return "unknown solver status";
       }
     }
 
@@ -432,12 +486,14 @@ namespace oomph
   /////////////////////////////////////////////////////////////////////////////
 
 
-  /// Constructor: Use GMRES by default
+  /// Constructor: Use GMRES by default.
   TrilinosBelosSolver::TrilinosBelosSolver()
     : Solver_type(GMRES),
       Iterations(0),
       Achieved_residual(std::numeric_limits<double>::infinity()),
-      Converged(false)
+      Converged(false),
+      Maximum_iterations_reached(false),
+      Breakdown_detected(false)
   {
   }
 
@@ -495,6 +551,8 @@ namespace oomph
     Iterations = 0;
     Achieved_residual = std::numeric_limits<double>::infinity();
     Converged = false;
+    Maximum_iterations_reached = false;
+    Breakdown_detected = false;
 
 #ifdef PARANOID
     if (matrix_pt == 0)
@@ -554,14 +612,21 @@ namespace oomph
     BelosHelper::check_matrix_and_vectors(cr_matrix_pt, rhs, result);
 #endif
 
-    // hierher tmp: long term: check that type is in enumeration
+    // These checks remain unconditional because an invalid value would not
+    // merely produce a diagnostic: it could select the wrong Belos manager,
+    // dereference an invalid preconditioner, or pass an invalid parameter to
+    // the third-party library. The collective check below also prevents
+    // rank-local configuration failures from desynchronising MPI execution.
     bool solver_configuration_failed = false;
     std::string solver_configuration_error;
-    if (Solver_type != GMRES)
+    if (Solver_type != GMRES && Solver_type != CG &&
+        Solver_type != BiCGStab)
     {
       std::ostringstream error_message;
       error_message << "Unsupported TrilinosBelosSolver solver type "
-                    << Solver_type << ". Only GMRES is currently supported.";
+                    << Solver_type
+                    << ". The supported solver types are GMRES, CG and "
+                       "BiCGStab.";
       solver_configuration_failed = true;
       solver_configuration_error = error_message.str();
     }
@@ -723,9 +788,26 @@ namespace oomph
       Teuchos::RCP<BelosHelper::BelosLinearProblem> problem_pt =
         Teuchos::rcp(new BelosHelper::BelosLinearProblem(
           tpetra_matrix_pt, tpetra_solution_pt, tpetra_rhs_pt));
-      // Use right preconditioning: Belos solves A P^{-1} y = b and returns
-      // x = P^{-1} y. The adapter supplies the oomph-lib P^{-1} action.
-      problem_pt->setRightPrec(tpetra_preconditioner_pt);
+
+
+      // Belos' CG iteration uses the left-preconditioned formulation. It
+      // applies the oomph-lib P^{-1} action to the residual and then uses
+      // the original operator, which is the appropriate arrangement for
+      // preconditioned CG when the system and preconditioner are compatible
+      // with the SPD assumptions.
+      //
+      // Belos' BiCGStab implementation currently supports right
+      // preconditioning only. GMRES retains its established right-
+      // preconditioning convention. In both cases the adapter supplies the
+      // oomph-lib P^{-1} action.
+      if (Solver_type == CG)
+      {
+        problem_pt->setLeftPrec(tpetra_preconditioner_pt);
+      }
+      else
+      {
+        problem_pt->setRightPrec(tpetra_preconditioner_pt);
+      }
       if (!problem_pt->setProblem())
       {
         throw OomphLibError(
@@ -735,20 +817,45 @@ namespace oomph
           OOMPH_EXCEPTION_LOCATION);
       }
 
-      // Create parameters for solve
+      // Create parameters for solve. Only parameters supported by the
+      // selected Belos solver manager are supplied. In particular, the
+      // restart and basis-size parameters below are specific to GMRES.
       Teuchos::RCP<Teuchos::ParameterList> parameters_pt =
         Teuchos::parameterList();
       parameters_pt->set("Convergence Tolerance", Tolerance);
       parameters_pt->set("Maximum Iterations", static_cast<int>(Max_iter));
-      parameters_pt->set("Num Blocks", static_cast<int>(Max_iter));
-      parameters_pt->set("Maximum Restarts", 0);
-      parameters_pt->set("Block Size", 1);
       parameters_pt->set("Verbosity", Belos::Errors);
 
-      // Create solver manager and do the solve
-      BelosHelper::SolverManager solver(problem_pt, parameters_pt);
-      const Belos::ReturnType return_type = solver.solve();
-      const int number_of_iterations = solver.getNumIters();
+      Teuchos::RCP<BelosHelper::BelosSolverManager> solver_manager_pt;
+      if (Solver_type == GMRES)
+      {
+        parameters_pt->set("Num Blocks", static_cast<int>(Max_iter));
+        parameters_pt->set("Maximum Restarts", 0);
+        parameters_pt->set("Block Size", 1);
+        solver_manager_pt =
+          Teuchos::rcp(new BelosHelper::GmresSolverManager(
+            problem_pt, parameters_pt));
+      }
+      else if (Solver_type == CG)
+      {
+        parameters_pt->set("Block Size", 1);
+        parameters_pt->set("Assert Positive Definiteness", true);
+        solver_manager_pt =
+          Teuchos::rcp(new BelosHelper::CGSolverManager(
+            problem_pt, parameters_pt));
+      }
+      else
+      {
+        solver_manager_pt =
+          Teuchos::rcp(new BelosHelper::BiCGStabSolverManager(
+            problem_pt, parameters_pt));
+      }
+
+      // Create the selected solver manager and do the solve. The return
+      // status distinguishes convergence, an iteration limit and
+      // algorithm-specific failures such as BiCGStab breakdown.
+      const Belos::ReturnType return_type = solver_manager_pt->solve();
+      const int number_of_iterations = solver_manager_pt->getNumIters();
       if (number_of_iterations < 0)
       {
         Iterations = 0;
@@ -769,9 +876,9 @@ namespace oomph
       }
 
       // Interesting: Belos has loss of accuracy indicator!
-      if (solver.isLOADetected())
+      if (solver_manager_pt->isLOADetected())
       {
-        OomphLibWarning("Belos GMRES detected a loss of accuracy in "
+        OomphLibWarning("Belos detected a loss of accuracy in "
                         "TrilinosBelosSolver.",
                         OOMPH_CURRENT_FUNCTION,
                         OOMPH_EXCEPTION_LOCATION);
@@ -789,12 +896,9 @@ namespace oomph
       residual_pt->norm2(residual_norm());
       tpetra_rhs_pt->norm2(rhs_norm());
 
-      // Note: arguably we shouldn't do a solve if the rhs is zero
-      // but copilot quite rightly pointed out that if we bail out early
-      // we should also assign meaningful values to the solver stats.
-      // By entering the solver (which will return very quickly anyway)
-      // we don't have to think this through, so let's just run with this
-      // for now.
+      // Enter the solver even when the right-hand side is zero so that the
+      // solver statistics are assigned by the normal Belos path. The solve
+      // returns very quickly in this case.
       if (rhs_norm[0] == 0.0)
       {
         Achieved_residual = residual_norm[0];
@@ -812,6 +916,10 @@ namespace oomph
 
       // Have we converged?
       Converged = (return_type == Belos::Converged);
+      Maximum_iterations_reached =
+        (return_type == Belos::MaxItersReached);
+      Breakdown_detected =
+        (return_type == Belos::BreakdownDetected);
       if (!Converged && Throw_error_after_max_iter)
       {
         if (Doc_time)
@@ -824,8 +932,10 @@ namespace oomph
         }
 
         std::ostringstream error_message;
-        error_message << "Belos GMRES did not converge within " << Max_iter
-                      << " iterations. The explicitly computed"
+        error_message << "Belos solver did not converge: "
+                      << BelosHelper::return_type_description(return_type)
+                      << " after " << Iterations << " iterations. The "
+                         "explicitly computed"
                       << achieved_residual_qualifier << "residual is "
                       << Achieved_residual << ".";
         throw OomphLibError(error_message.str(),

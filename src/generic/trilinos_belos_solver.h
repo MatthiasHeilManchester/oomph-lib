@@ -32,7 +32,28 @@
 namespace oomph
 {
   //===========================================================================
-  /// GMRES solver using the Trilinos Tpetra and Belos packages.
+  /// Krylov solver using the Trilinos Tpetra and Belos packages.
+  ///
+  /// The available algorithms are GMRES, CG and BiCGStab. GMRES and
+  /// BiCGStab use right preconditioning, whereas CG uses the left-
+  /// preconditioned formulation required by Belos' CG iteration. CG is only
+  /// appropriate for a symmetric positive-definite system with a compatible
+  /// preconditioner. The caller is responsible for ensuring that these
+  /// mathematical restrictions are satisfied.
+  ///
+  /// The selected algorithm is changed through solver_type(). The inherited
+  /// tolerance(), max_iter(), preconditioner_pt() and
+  /// Setup_preconditioner_before_solve controls apply to all three
+  /// algorithms. GMRES additionally uses its existing unrestarted basis
+  /// configuration; CG and BiCGStab do not receive GMRES-specific
+  /// parameters. Belos' return status determines converged(), while
+  /// iterations(), maximum_iterations_reached(), breakdown_detected() and
+  /// achieved_residual() report the corresponding solve diagnostics. The
+  /// achieved residual is explicitly calculated after the Belos solve and is
+  /// separate from the Belos convergence status; it therefore does not
+  /// replace independent accuracy checks. When an error is requested, the
+  /// Belos return status is included in the established oomph-lib
+  /// convergence-failure message.
   //===========================================================================
   class TrilinosBelosSolver : public IterativeLinearSolver
   {
@@ -40,7 +61,9 @@ namespace oomph
     /// The solver types currently supported by this class.
     enum Belos_solver_types
     {
-      GMRES // hierher add bicgstab, cg and whatever else we can have
+      GMRES,
+      CG,
+      BiCGStab
     };
 
     /// Constructor
@@ -76,16 +99,31 @@ namespace oomph
       return Iterations;
     }
 
-    /// Relative residual ||A x - b|| / ||b|| from the most recent solve.
+    /// Explicitly calculated relative residual ||A x - b|| / ||b|| from the
+    /// most recent solve. This is a diagnostic separate from Belos' return
+    /// status.
     double achieved_residual() const
     {
       return Achieved_residual;
     }
 
-    /// Whether the most recent solve converged according to Belos.
+    /// Whether Belos reported convergence for the most recent solve.
     bool converged() const
     {
       return Converged;
+    }
+
+    /// Whether Belos stopped the most recent solve at its iteration limit.
+    bool maximum_iterations_reached() const
+    {
+      return Maximum_iterations_reached;
+    }
+
+    /// Whether Belos detected an algorithmic breakdown in the most recent
+    /// solve.
+    bool breakdown_detected() const
+    {
+      return Breakdown_detected;
     }
 
     /// Access function to the selected Belos solver type (classified by enum).
@@ -107,6 +145,12 @@ namespace oomph
 
     /// Indicates whether the last solve converged.
     bool Converged;
+
+    /// Indicates whether Belos returned MaxItersReached for the last solve.
+    bool Maximum_iterations_reached;
+
+    /// Indicates whether Belos returned BreakdownDetected for the last solve.
+    bool Breakdown_detected;
   };
 } // namespace oomph
 

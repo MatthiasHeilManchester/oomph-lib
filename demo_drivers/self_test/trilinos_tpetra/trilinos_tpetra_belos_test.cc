@@ -138,6 +138,16 @@ enum PreconditionerKind
  Ifpack2_ILUT_preconditioner
 };
 
+//=======================================================================
+/// Enumerate the Belos algorithms exercised by the advection-diffusion tests.
+//=======================================================================
+enum SolverKind
+{
+ GMRES_solver,
+ CG_solver,
+ BiCGStab_solver
+};
+
 
 /// Number of interior points in each coordinate direction of the
 /// advection-diffusion test problem.
@@ -165,6 +175,69 @@ const double Belos_test_tolerance = 1.0e-12;
 /// The common value is used for the identity baseline and every Ifpack2
 /// configuration so that the iteration counts are directly comparable.
 const unsigned Advection_diffusion_max_iter = 200;
+
+
+//=======================================================================
+/// Return the short name of one Belos solver configuration.
+//=======================================================================
+std::string solver_kind_name(const SolverKind& kind)
+{
+ if (kind == GMRES_solver)
+ {
+  return "GMRES";
+ }
+ else if (kind == CG_solver)
+ {
+  return "CG";
+ }
+ else
+ {
+  return "BiCGStab";
+ }
+}
+
+
+//=======================================================================
+/// Return the preconditioning side used by one Belos solver.
+//=======================================================================
+std::string solver_preconditioning_side(const SolverKind& kind)
+{
+ if (kind == CG_solver)
+ {
+  return "left";
+ }
+ else
+ {
+  return "right";
+ }
+}
+
+
+//=======================================================================
+/// Identify the documented BiCGStab configuration that is non-convergent
+/// for the fixed nonsymmetric test problem with the mandated parameters.
+///
+/// The unchanged Ifpack2 Richardson action uses damping 0.1 and two sweeps.
+/// For this advection-diffusion operator it is too weak as a right
+/// preconditioner for BiCGStab. Depending on the MPI row distribution, Belos
+/// either reaches the iteration limit or detects a BiCGStab breakdown. Both
+/// outcomes are expected only for these Richardson parameters, this fixed
+/// test problem, and the current solver settings. If the damping, sweep
+/// count, matrix, tolerance or iteration limit changes, this assumption must
+/// be reviewed.
+///
+/// This configuration remains in the test so that its behaviour is visible,
+/// but its finite, inaccurate non-convergence is an expected limitation
+/// rather than a failure of the solver integration. Other Belos failure
+/// statuses remain test failures.
+//=======================================================================
+bool is_expected_bicgstab_nonconvergence(
+ const SolverKind& solver_kind,
+ const PreconditionerKind& preconditioner_kind)
+{
+ return solver_kind == BiCGStab_solver &&
+        preconditioner_kind == Ifpack2_Richardson_preconditioner;
+}
 
 
 //=======================================================================
@@ -487,14 +560,18 @@ double advection_diffusion_solution_value(const unsigned& global_row)
 ///
 /// The right-hand side is formed algebraically as b=A*x_star using the
 /// deterministic known solution from advection_diffusion_solution_value().
-/// Thus both the original-system residual and the solution error can be
-/// checked independently after every Belos solve.
+/// The caller may set both velocity components to zero to obtain the
+/// symmetric negative-Laplacian problem used by CG. Thus both the original-
+/// system residual and the solution error can be checked independently after
+/// every Belos solve.
 //=======================================================================
 void build_advection_diffusion_problem(
  LinearAlgebraDistribution& distribution,
  CRDoubleMatrix& matrix,
  DoubleVector& rhs,
- DoubleVector& known_solution)
+ DoubleVector& known_solution,
+ const double& advection_velocity_x,
+ const double& advection_velocity_y)
 {
  const unsigned global_row_count =
  Advection_diffusion_nx * Advection_diffusion_ny;
@@ -506,8 +583,8 @@ void build_advection_diffusion_problem(
  const double inverse_h_squared = inverse_h * inverse_h;
  const double diffusion_coefficient =
  Advection_diffusion_diffusion_coefficient;
- const double velocity_x = Advection_diffusion_velocity_x;
- const double velocity_y = Advection_diffusion_velocity_y;
+ const double velocity_x = advection_velocity_x;
+ const double velocity_y = advection_velocity_y;
 
  const double diagonal_coefficient =
  4.0 * diffusion_coefficient * inverse_h_squared;
@@ -597,6 +674,112 @@ void build_advection_diffusion_problem(
 
  matrix.build(
  &distribution, global_row_count, values, column_index, row_start);
+}
+
+
+//=======================================================================
+/// Verify the zero-advection matrix used by the CG tests.
+///
+/// With zero velocity, the assembled matrix is the standard five-point
+/// negative-Laplacian stencil with homogeneous Dirichlet boundary conditions.
+/// The local CSR entries are checked against that stencil, which verifies
+/// symmetry including the boundary rows. The resulting finite connected
+/// Dirichlet Laplacian is positive definite, so this is the mathematically
+/// appropriate matrix for CG.
+//=======================================================================
+bool check_zero_advection_spd_matrix(
+ const CRDoubleMatrix& matrix,
+ const LinearAlgebraDistribution& distribution)
+{
+ const double h =
+ 1.0 / static_cast<double>(Advection_diffusion_nx + 1);
+ const double inverse_h_squared = 1.0 / (h * h);
+ const double diagonal_coefficient =
+ 4.0 * Advection_diffusion_diffusion_coefficient * inverse_h_squared;
+ const double off_diagonal_coefficient =
+ -Advection_diffusion_diffusion_coefficient * inverse_h_squared;
+ const int* row_start = matrix.row_start();
+ const int* column_index = matrix.column_index();
+ const double* values = matrix.value();
+ const unsigned nrow_local = distribution.nrow_local();
+ const unsigned first_row = distribution.first_row();
+ bool passed = true;
+
+ for (unsigned local_row = 0; local_row < nrow_local; ++local_row)
+ {
+  const unsigned global_row = first_row + local_row;
+  const unsigned i = global_row % Advection_diffusion_nx;
+  const unsigned j = global_row / Advection_diffusion_nx;
+  unsigned expected_entries = 1;
+  if (i > 0)
+  {
+   expected_entries += 1;
+  }
+  if (i + 1 < Advection_diffusion_nx)
+  {
+   expected_entries += 1;
+  }
+  if (j > 0)
+  {
+   expected_entries += 1;
+  }
+  if (j + 1 < Advection_diffusion_ny)
+  {
+   expected_entries += 1;
+  }
+
+  const int row_begin = row_start[local_row];
+  const int row_end = row_start[local_row + 1];
+  if (row_end - row_begin != static_cast<int>(expected_entries))
+  {
+   passed = false;
+  }
+
+  for (int entry = row_begin; entry < row_end; ++entry)
+  {
+   const int column = column_index[entry];
+   double expected_value = 0.0;
+   bool recognised_entry = false;
+   if (column == static_cast<int>(global_row))
+   {
+    expected_value = diagonal_coefficient;
+    recognised_entry = true;
+   }
+   else if (i > 0 && column == static_cast<int>(global_row - 1))
+   {
+    expected_value = off_diagonal_coefficient;
+    recognised_entry = true;
+   }
+   else if (i + 1 < Advection_diffusion_nx &&
+            column == static_cast<int>(global_row + 1))
+   {
+    expected_value = off_diagonal_coefficient;
+    recognised_entry = true;
+   }
+   else if (j > 0 &&
+            column == static_cast<int>(global_row - Advection_diffusion_nx))
+   {
+    expected_value = off_diagonal_coefficient;
+    recognised_entry = true;
+   }
+   else if (j + 1 < Advection_diffusion_ny &&
+            column == static_cast<int>(global_row + Advection_diffusion_nx))
+   {
+    expected_value = off_diagonal_coefficient;
+    recognised_entry = true;
+   }
+
+   const double entry_error = std::fabs(values[entry] - expected_value);
+   const double entry_scale = std::fabs(expected_value);
+   if (!recognised_entry || !std::isfinite(values[entry]) ||
+       entry_error > 1.0e-14 * entry_scale)
+   {
+    passed = false;
+   }
+  }
+ }
+
+ return passed;
 }
 
 
@@ -791,7 +974,11 @@ void calculate_solver_metrics(
 /// independently to recompute ||b-Ax|| and the returned vector is compared
 /// with the explicitly constructed known solution. When test_name is
 /// non-empty, all reported values are printed for human comparison.
-/// Returns true for passed test; false for failure.
+/// A documented expected non-convergence is accepted only when Belos reports
+/// either the iteration limit or BiCGStab breakdown. The independent finite
+/// residual/error checks must also show that the solve did not meet the normal
+/// accuracy requirements. A different Belos status is reported as an
+/// unexpected failure. Returns true for passed test; false for failure.
 //=======================================================================
 bool check_solver_result(
  CRDoubleMatrix& matrix,
@@ -800,6 +987,8 @@ bool check_solver_result(
  const DoubleVector& known_solution,
  const LinearAlgebraDistribution& distribution,
  const TrilinosBelosSolver& solver,
+ const SolverKind& solver_kind,
+ const bool& expected_nonconvergence,
  const std::string& test_name,
  const std::string& parameter_description,
  const unsigned& maximum_iterations)
@@ -810,17 +999,36 @@ bool check_solver_result(
  double solution_error_norm = std::numeric_limits<double>::infinity();
  double relative_solution_error = std::numeric_limits<double>::infinity();
 
- if (!solver.converged() ||
-     !std::isfinite(solver.achieved_residual()) ||
-     solver.achieved_residual() > Belos_test_tolerance)
+ const bool belos_residual_is_finite =
+  std::isfinite(solver.achieved_residual());
+ if (expected_nonconvergence)
+ {
+  if (solver.converged() || !belos_residual_is_finite ||
+      solver.achieved_residual() <= Belos_test_tolerance)
+  {
+   passed = false;
+  }
+ }
+ else if (!solver.converged() || !belos_residual_is_finite ||
+          solver.achieved_residual() > Belos_test_tolerance)
   {
    passed = false;
   }
 
+ const bool expected_termination =
+  solver.maximum_iterations_reached() || solver.breakdown_detected();
+ if (expected_nonconvergence && !expected_termination)
+ {
+  passed = false;
+ }
+
  // Structural validation has already been reconciled collectively. Every
- // rank therefore enters these distributed numerical checks together.
+ // rank therefore enters the local finite-value checks together. The
+ // collective reconciliation below must complete before any rank enters
+ // calculate_solver_metrics(), because that function performs distributed
+ // matrix-vector products and norms.
  const unsigned nrow_local = distribution.nrow_local();
- // Was the solve sufficiently accurate at every locally owned row?
+ bool local_finite_values = true;
  for (unsigned local_row = 0; local_row < nrow_local;
       ++local_row)
   {
@@ -829,10 +1037,38 @@ bool check_solver_result(
               known_solution.values_pt()[local_row]);
    if (!std::isfinite(result.values_pt()[local_row]) ||
        !std::isfinite(known_solution.values_pt()[local_row]) ||
-       !std::isfinite(error) || error > 1.0e-8)
-    {
-     passed = false;
-    }
+       !std::isfinite(error))
+   {
+    local_finite_values = false;
+    oomph_info << "Non-finite Belos solution data for " << test_name
+               << " at local row " << local_row
+               << " on rank " << distribution.communicator_pt()->my_rank()
+               << std::endl;
+   }
+ }
+
+ const bool finite_values_are_valid = collective_test_result(
+   local_finite_values,
+   distribution.communicator_pt(),
+   test_name + " finite-value validation");
+ if (!finite_values_are_valid)
+ {
+  // Every rank received the same collective result, so no rank enters the
+  // distributed numerical phase after a non-finite local solution value.
+  return false;
+ }
+
+ // Was the solve sufficiently accurate at every locally owned row?
+ for (unsigned local_row = 0; local_row < nrow_local;
+      ++local_row)
+ {
+  const double error =
+   std::fabs(result.values_pt()[local_row] -
+             known_solution.values_pt()[local_row]);
+  if (!expected_nonconvergence && error > 1.0e-8)
+  {
+   passed = false;
+  }
  }
 
  calculate_solver_metrics(matrix,
@@ -846,27 +1082,78 @@ bool check_solver_result(
  if (!std::isfinite(residual_norm) ||
      !std::isfinite(relative_residual) ||
      !std::isfinite(solution_error_norm) ||
-     !std::isfinite(relative_solution_error) ||
-     relative_residual > 1.0e-10 ||
-     relative_solution_error > 1.0e-8)
+     !std::isfinite(relative_solution_error))
+ {
+  passed = false;
+ }
+ else if (expected_nonconvergence)
+ {
+  if (relative_residual <= 1.0e-10 ||
+      relative_solution_error <= 1.0e-8)
   {
    passed = false;
+  }
+ }
+ else if (relative_residual > 1.0e-10 ||
+          relative_solution_error > 1.0e-8)
+ {
+  passed = false;
  }
 
  if (!test_name.empty())
   {
-   oomph_info << "Belos GMRES " << test_name
+    oomph_info << "Belos " << solver_kind_name(solver_kind) << " " << test_name
               << ": parameters=" << parameter_description
               << ", tolerance=" << Belos_test_tolerance
               << ", max-iterations=" << maximum_iterations
-              << ", restart=none"
+               << ", preconditioning-side="
+               << solver_preconditioning_side(solver_kind);
+    if (solver_kind == GMRES_solver)
+    {
+     oomph_info << ", restart=none";
+    }
+    else
+    {
+     oomph_info << ", restart=not-applicable";
+    }
+    oomph_info
               << ", iterations=" << solver.iterations()
               << ", Belos-relative-residual="
               << solver.achieved_residual()
               << ", original-residual-norm=" << residual_norm
               << ", relative-original-residual=" << relative_residual
               << ", relative-solution-error=" << relative_solution_error
-              << ", converged=" << solver.converged() << std::endl;
+              << ", convergence-status=";
+    if (expected_nonconvergence && solver.converged())
+    {
+     oomph_info << "unexpected-convergence";
+    }
+    else if (expected_nonconvergence && solver.maximum_iterations_reached())
+    {
+     oomph_info << "expected-nonconvergence-iteration-limit";
+    }
+    else if (expected_nonconvergence && solver.breakdown_detected())
+    {
+     oomph_info << "expected-nonconvergence-breakdown";
+    }
+    else if (expected_nonconvergence)
+    {
+     oomph_info << "unexpected-nonconvergence";
+    }
+    else if (solver.converged())
+    {
+     oomph_info << "converged";
+    }
+    else
+    {
+     oomph_info << "unexpected-nonconvergence";
+    }
+    oomph_info
+               << ", converged=" << solver.converged()
+               << ", maximum-iterations-reached="
+               << solver.maximum_iterations_reached()
+               << ", breakdown-detected=" << solver.breakdown_detected()
+               << std::endl;
   }
 
  return passed;
@@ -884,6 +1171,7 @@ bool check_solver_result(
 /// Returns true for passed test; false for failure.
 //=======================================================================
 bool test_advection_diffusion_solver_configuration(
+ const SolverKind& solver_kind,
  const PreconditionerKind& preconditioner_kind,
  const OomphCommunicator* communicator_pt)
 {
@@ -891,6 +1179,13 @@ bool test_advection_diffusion_solver_configuration(
  test_name += preconditioner_kind_name(preconditioner_kind);
  const std::string parameter_description =
   preconditioner_parameter_description(preconditioner_kind);
+ const bool expected_nonconvergence =
+  is_expected_bicgstab_nonconvergence(
+   solver_kind, preconditioner_kind);
+ const double advection_velocity_x =
+  Advection_diffusion_velocity_x;
+ const double advection_velocity_y =
+  Advection_diffusion_velocity_y;
 
  bool local_success = true;
  try
@@ -901,11 +1196,49 @@ bool test_advection_diffusion_solver_configuration(
    CRDoubleMatrix matrix;
    DoubleVector rhs;
    DoubleVector known_solution;
+   double problem_velocity_x = advection_velocity_x;
+   double problem_velocity_y = advection_velocity_y;
+   if (solver_kind == CG_solver)
+   {
+    // CG is tested only on the symmetric negative-Laplacian problem. The
+    // manufactured solution and all distribution code remain unchanged.
+    problem_velocity_x = 0.0;
+    problem_velocity_y = 0.0;
+   }
    build_advection_diffusion_problem(
-    distribution, matrix, rhs, known_solution);
+    distribution,
+    matrix,
+    rhs,
+    known_solution,
+    problem_velocity_x,
+    problem_velocity_y);
+
+   if (solver_kind == CG_solver)
+   {
+    const bool local_spd =
+     check_zero_advection_spd_matrix(matrix, distribution);
+    const bool spd = collective_test_result(
+     local_spd, communicator_pt, test_name + " SPD validation");
+    if (!spd)
+    {
+     return false;
+    }
+   }
 
    DoubleVector result;
    TrilinosBelosSolver solver;
+   if (solver_kind == GMRES_solver)
+   {
+    solver.solver_type() = TrilinosBelosSolver::GMRES;
+   }
+   else if (solver_kind == CG_solver)
+   {
+    solver.solver_type() = TrilinosBelosSolver::CG;
+   }
+   else
+   {
+    solver.solver_type() = TrilinosBelosSolver::BiCGStab;
+   }
    solver.tolerance() = Belos_test_tolerance;
    solver.max_iter() = Advection_diffusion_max_iter;
    TrilinosIfpack2Preconditioner ifpack2_preconditioner;
@@ -938,6 +1271,8 @@ bool test_advection_diffusion_solver_configuration(
                         known_solution,
                         distribution,
                         solver,
+                        solver_kind,
+                        expected_nonconvergence,
                         test_name,
                         parameter_description,
                         Advection_diffusion_max_iter);
@@ -962,20 +1297,28 @@ bool test_advection_diffusion_solver_configuration(
 }
 
 //=======================================================================
-/// Run every requested preconditioner on the advection-diffusion problem.
+/// Run every appropriate preconditioner for one Belos algorithm.
 ///
-/// The identity baseline and all seven Ifpack2 configurations are run even
-/// if an earlier configuration fails. This preserves the diagnostic value of
-/// the iteration-count report and ensures that a single failure does not hide
-/// later configurations from the validation output.
-/// Returns true if every configuration passed; false otherwise.
+/// The identity baseline and all seven Ifpack2 configurations are run for
+/// GMRES and BiCGStab. CG deliberately runs only the identity and diagonal
+/// configurations because the other preconditioners are not generally
+/// compatible with preconditioned CG. All configurations are run even if an
+/// earlier configuration fails, preserving the diagnostic value of the
+/// iteration-count report. In particular, the unchanged Richardson
+/// configuration is retained for BiCGStab even if its behaviour on this
+/// nonsymmetric problem is non-convergent. That documented outcome is
+/// reported and checked independently rather than hidden.
+/// Returns true if every configuration passed or matched its documented
+/// expected behaviour; false otherwise.
 //=======================================================================
 bool test_advection_diffusion_solver_configurations(
+ const SolverKind& solver_kind,
  const OomphCommunicator* communicator_pt)
 {
  bool passed = true;
  bool current_result =
   test_advection_diffusion_solver_configuration(
+   solver_kind,
    Default_identity_preconditioner, communicator_pt);
  if (!current_result)
   {
@@ -984,59 +1327,67 @@ bool test_advection_diffusion_solver_configurations(
 
  current_result =
   test_advection_diffusion_solver_configuration(
+   solver_kind,
    Ifpack2_Diagonal_preconditioner, communicator_pt);
  if (!current_result)
   {
    passed = false;
   }
 
- current_result =
-  test_advection_diffusion_solver_configuration(
-   Ifpack2_Richardson_preconditioner, communicator_pt);
- if (!current_result)
-  {
-   passed = false;
-  }
+ if (solver_kind != CG_solver)
+ {
+  current_result =
+   test_advection_diffusion_solver_configuration(
+    solver_kind, Ifpack2_Richardson_preconditioner, communicator_pt);
+  if (!current_result)
+   {
+    passed = false;
+   }
 
- current_result =
-  test_advection_diffusion_solver_configuration(
-   Ifpack2_Jacobi_preconditioner, communicator_pt);
- if (!current_result)
-  {
-   passed = false;
-  }
+  current_result =
+   test_advection_diffusion_solver_configuration(
+    solver_kind, Ifpack2_Jacobi_preconditioner, communicator_pt);
+  if (!current_result)
+   {
+    passed = false;
+   }
 
- current_result =
-  test_advection_diffusion_solver_configuration(
-   Ifpack2_Forward_Gauss_Seidel_preconditioner, communicator_pt);
- if (!current_result)
-  {
-   passed = false;
-  }
+  current_result =
+   test_advection_diffusion_solver_configuration(
+    solver_kind,
+    Ifpack2_Forward_Gauss_Seidel_preconditioner,
+    communicator_pt);
+  if (!current_result)
+   {
+    passed = false;
+   }
 
- current_result =
-  test_advection_diffusion_solver_configuration(
-   Ifpack2_Symmetric_Gauss_Seidel_preconditioner, communicator_pt);
- if (!current_result)
-  {
-   passed = false;
-  }
+  current_result =
+   test_advection_diffusion_solver_configuration(
+    solver_kind,
+    Ifpack2_Symmetric_Gauss_Seidel_preconditioner,
+    communicator_pt);
+  if (!current_result)
+   {
+    passed = false;
+   }
 
- current_result =
-  test_advection_diffusion_solver_configuration(
-   Ifpack2_RILUK_preconditioner, communicator_pt);
- if (!current_result)
-  {
-   passed = false;
-  }
+  current_result =
+   test_advection_diffusion_solver_configuration(
+    solver_kind, Ifpack2_RILUK_preconditioner, communicator_pt);
+  if (!current_result)
+   {
+    passed = false;
+   }
 
- current_result =
-  test_advection_diffusion_solver_configuration(
-   Ifpack2_ILUT_preconditioner, communicator_pt);
- if (!current_result)
-  {
-   passed = false;
-  }
+  current_result =
+   test_advection_diffusion_solver_configuration(
+    solver_kind, Ifpack2_ILUT_preconditioner, communicator_pt);
+  if (!current_result)
+   {
+    passed = false;
+   }
+ }
 
  return passed;
 }
@@ -1198,15 +1549,17 @@ bool test_mismatched_distribution(
 
 
 //===start_of_main========================================================
-/// Test distributed, right-preconditioned Tpetra/Belos GMRES on the
-/// advection-diffusion problem.
+/// Test distributed Tpetra/Belos GMRES, CG and BiCGStab on shared
+/// advection-diffusion problems.
 ///
 /// The test is run with one, two, three and four MPI processes by the
-/// accompanying validation script. Each execution applies the identity
+/// accompanying validation script. GMRES and BiCGStab apply the identity
 /// preconditioner and every supported Ifpack2 configuration to the same
-/// fixed 20 by 20 problem with 400 unknowns. The matrix and right-hand side
-/// represent the same global problem for every process count, while the
-/// contiguous row ownership changes with the MPI distribution.
+/// nonsymmetric fixed 20 by 20 problem with 400 unknowns. CG applies only
+/// the identity and diagonal preconditioners to the corresponding
+/// zero-advection SPD problem. The matrix and right-hand side represent the
+/// same global problem for every process count, while the contiguous row
+/// ownership changes with the MPI distribution.
 ///
 /// In PARANOID builds, after the successful solves, the test also checks
 /// collective rejection of an invalid global matrix column and of a
@@ -1241,7 +1594,21 @@ int main(int argc, char* argv[])
   {
    test_passed =
     BelosTester::test_advection_diffusion_solver_configurations(
-     communicator_pt);
+     BelosTester::GMRES_solver, communicator_pt);
+   bool current_solver_result =
+    BelosTester::test_advection_diffusion_solver_configurations(
+     BelosTester::BiCGStab_solver, communicator_pt);
+   if (!current_solver_result)
+   {
+    test_passed = false;
+   }
+   current_solver_result =
+    BelosTester::test_advection_diffusion_solver_configurations(
+     BelosTester::CG_solver, communicator_pt);
+   if (!current_solver_result)
+   {
+    test_passed = false;
+   }
 #ifdef PARANOID
    // These tests exercise defensive validation, which is enabled only in
    // PARANOID builds. The successful advection-diffusion solves remain active
@@ -1277,12 +1644,14 @@ int main(int argc, char* argv[])
  // Tell us what you found!
  if (!test_passed)
   {
-   oomph_info << "Test for distributed belos gmres failed" << std::endl;
+   oomph_info << "Test for distributed belos Krylov solvers failed"
+              << std::endl;
    MPI_Helpers::finalize();
    return 1;
   }
  
- oomph_info << "Test for distributed belos gmres passed" << std::endl;
+ oomph_info << "Test for distributed belos Krylov solvers passed"
+            << std::endl;
  MPI_Helpers::finalize();
  
  return 0;
