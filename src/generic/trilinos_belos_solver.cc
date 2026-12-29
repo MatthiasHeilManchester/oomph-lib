@@ -619,8 +619,7 @@ namespace oomph
     // rank-local configuration failures from desynchronising MPI execution.
     bool solver_configuration_failed = false;
     std::string solver_configuration_error;
-    if (Solver_type != GMRES && Solver_type != CG &&
-        Solver_type != BiCGStab)
+    if (Solver_type != GMRES && Solver_type != CG && Solver_type != BiCGStab)
     {
       std::ostringstream error_message;
       error_message << "Unsupported TrilinosBelosSolver solver type "
@@ -832,23 +831,20 @@ namespace oomph
         parameters_pt->set("Num Blocks", static_cast<int>(Max_iter));
         parameters_pt->set("Maximum Restarts", 0);
         parameters_pt->set("Block Size", 1);
-        solver_manager_pt =
-          Teuchos::rcp(new BelosHelper::GmresSolverManager(
-            problem_pt, parameters_pt));
+        solver_manager_pt = Teuchos::rcp(
+          new BelosHelper::GmresSolverManager(problem_pt, parameters_pt));
       }
       else if (Solver_type == CG)
       {
         parameters_pt->set("Block Size", 1);
         parameters_pt->set("Assert Positive Definiteness", true);
-        solver_manager_pt =
-          Teuchos::rcp(new BelosHelper::CGSolverManager(
-            problem_pt, parameters_pt));
+        solver_manager_pt = Teuchos::rcp(
+          new BelosHelper::CGSolverManager(problem_pt, parameters_pt));
       }
       else
       {
-        solver_manager_pt =
-          Teuchos::rcp(new BelosHelper::BiCGStabSolverManager(
-            problem_pt, parameters_pt));
+        solver_manager_pt = Teuchos::rcp(
+          new BelosHelper::BiCGStabSolverManager(problem_pt, parameters_pt));
       }
 
       // Create the selected solver manager and do the solve. The return
@@ -916,10 +912,8 @@ namespace oomph
 
       // Have we converged?
       Converged = (return_type == Belos::Converged);
-      Maximum_iterations_reached =
-        (return_type == Belos::MaxItersReached);
-      Breakdown_detected =
-        (return_type == Belos::BreakdownDetected);
+      Maximum_iterations_reached = (return_type == Belos::MaxItersReached);
+      Breakdown_detected = (return_type == Belos::BreakdownDetected);
       if (!Converged && Throw_error_after_max_iter)
       {
         if (Doc_time)
@@ -934,7 +928,8 @@ namespace oomph
         std::ostringstream error_message;
         error_message << "Belos solver did not converge: "
                       << BelosHelper::return_type_description(return_type)
-                      << " after " << Iterations << " iterations. The "
+                      << " after " << Iterations
+                      << " iterations. The "
                          "explicitly computed"
                       << achieved_residual_qualifier << "residual is "
                       << Achieved_residual << ".";
