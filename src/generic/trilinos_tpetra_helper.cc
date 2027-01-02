@@ -1102,8 +1102,9 @@ namespace oomph
           << "Matrix dimensions incompatible for Tpetra matrix multiplication: "
           << matrix_1.ncol() << " columns in the first matrix and "
           << matrix_2.nrow() << " rows in the second matrix.";
-        throw OomphLibError(
-          error_message.str(), OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
+        throw OomphLibError(error_message.str(),
+                            OOMPH_CURRENT_FUNCTION,
+                            OOMPH_EXCEPTION_LOCATION);
       }
 
       OomphCommunicator temporary_communicator(
@@ -1136,13 +1137,10 @@ namespace oomph
       Teuchos::RCP<TpetraMatrix> tpetra_matrix_2_pt =
         create_tpetra_matrix(&matrix_2, &matrix_2_column_distribution);
 
-      TpetraMatrix tpetra_result(
-        tpetra_matrix_1_pt->getRowMap(), static_cast<size_t>(0));
-      Tpetra::MatrixMatrix::Multiply(*tpetra_matrix_1_pt,
-                                     false,
-                                     *tpetra_matrix_2_pt,
-                                     false,
-                                     tpetra_result);
+      TpetraMatrix tpetra_result(tpetra_matrix_1_pt->getRowMap(),
+                                 static_cast<size_t>(0));
+      Tpetra::MatrixMatrix::Multiply(
+        *tpetra_matrix_1_pt, false, *tpetra_matrix_2_pt, false, tpetra_result);
 
       const unsigned nrow_local = matrix_1.nrow_local();
       const unsigned nnz_local =
@@ -1162,14 +1160,12 @@ namespace oomph
           tpetra_result.getNumEntriesInGlobalRow(global_row);
         TpetraMatrix::nonconst_global_inds_host_view_type columns(
           "Tpetra global columns", row_nnz);
-        TpetraMatrix::nonconst_values_host_view_type values(
-          "Tpetra row values", row_nnz);
+        TpetraMatrix::nonconst_values_host_view_type values("Tpetra row values",
+                                                            row_nnz);
         size_t copied_nnz = 0;
-        tpetra_result.getGlobalRowCopy(
-          global_row, columns, values, copied_nnz);
+        tpetra_result.getGlobalRowCopy(global_row, columns, values, copied_nnz);
 
-        for (size_t local_entry = 0; local_entry < copied_nnz;
-             local_entry++)
+        for (size_t local_entry = 0; local_entry < copied_nnz; local_entry++)
         {
           column_index[entry] = static_cast<int>(columns[local_entry]);
           value[entry] = static_cast<double>(values[local_entry]);
