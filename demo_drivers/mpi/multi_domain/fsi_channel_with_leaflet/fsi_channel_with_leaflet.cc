@@ -190,6 +190,56 @@ public:
  /// Actions before solve (empty)
  void actions_before_newton_solve(){}
 
+ /// Record the iteration count after each completed Newton step.
+ void actions_after_newton_step()
+  {
+   IterativeLinearSolver* iterative_solver_pt =
+    dynamic_cast<IterativeLinearSolver*>(linear_solver_pt());
+
+   if ((iterative_solver_pt != 0) &&
+       (communicator_pt()->my_rank() == 0))
+    {
+#if defined(OOMPH_HAS_OLD_TRILINOS)
+     const char* solver_description = "Trilinos 16 AztecOO GMRES";
+#elif defined(OOMPH_HAS_NEW_TRILINOS)
+     const char* solver_description = "Trilinos 17 Belos GMRES";
+#else
+     const char* solver_description = "oomph-lib GMRES";
+#endif
+
+     if (Linear_solve_count == 0)
+      {
+       oomph_info << "MPI FSI linear-solver diagnostics: "
+                  << "driver=mpi/multi_domain/fsi_channel_with_leaflet, "
+                  << solver_description
+                  << ", MPI processes = "
+                  << communicator_pt()->nproc() << std::endl;
+      }
+
+     oomph_info << "MPI FSI linear solve " << Linear_solve_count + 1
+                << ": iterations = " << iterative_solver_pt->iterations();
+
+#ifdef OOMPH_HAS_NEW_TRILINOS
+     TrilinosBelosSolver* belos_solver_pt =
+      dynamic_cast<TrilinosBelosSolver*>(iterative_solver_pt);
+     if (belos_solver_pt != 0)
+      {
+       if (belos_solver_pt->converged())
+        {
+         oomph_info << ", converged = yes";
+        }
+       else
+        {
+         oomph_info << ", converged = no";
+        }
+      }
+#endif
+
+     oomph_info << std::endl;
+     Linear_solve_count++;
+    }
+  }
+
  /// Actions after adaptation
  void actions_after_adapt();
 
@@ -255,6 +305,9 @@ private:
  /// Total height of the domain
  double Htot;
 
+ /// Number of linear solves recorded for temporary diagnostics
+ unsigned Linear_solve_count;
+
 };
 
 
@@ -274,7 +327,7 @@ FSIChannelWithLeafletProblem<ELEMENT>::FSIChannelWithLeafletProblem(
  const unsigned& nright,
  const unsigned& ny1,
  const unsigned&  ny2,
- const double& x_0) : Htot(htot)
+ const double& x_0) : Htot(htot), Linear_solve_count(0)
 {
  // Timesteppers:
  //--------------
@@ -1003,6 +1056,19 @@ int main(int argc, char* argv[])
    doc_info.number()++;
 
   }
+
+#ifdef OOMPH_HAS_NEW_TRILINOS
+  TrilinosBelosSolver* belos_solver_pt =
+   dynamic_cast<TrilinosBelosSolver*>(problem.linear_solver_pt());
+  if (belos_solver_pt != 0)
+   {
+    Preconditioner* preconditioner_pt = belos_solver_pt->preconditioner_pt();
+    belos_solver_pt->preconditioner_pt() = 0;
+    delete preconditioner_pt;
+    problem.linear_solver_pt() = 0;
+    delete belos_solver_pt;
+   }
+#endif
 
 #ifdef OOMPH_HAS_MPI
  MPI_Helpers::finalize();

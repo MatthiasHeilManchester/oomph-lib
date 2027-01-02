@@ -960,6 +960,17 @@ int main(int argc, char* argv[])
  problem.steady_newton_solve(max_adapt);
  problem.doc_solution(doc_info);
 
+#ifdef OOMPH_HAS_NEW_TRILINOS
+ // The problem does not own a user-supplied linear solver. Destroy the
+ // Belos solver and its preconditioner before Tpetra and Kokkos shut down.
+ Preconditioner* solver_preconditioner_pt = solver_pt->preconditioner_pt();
+ solver_pt->preconditioner_pt() = 0;
+ delete solver_preconditioner_pt;
+ problem.linear_solver_pt() = 0;
+ delete solver_pt;
+ solver_pt = 0;
+#endif
+
 #ifdef OOMPH_HAS_MPI
  MPI_Helpers::finalize();
 #endif

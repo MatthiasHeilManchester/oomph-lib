@@ -693,7 +693,11 @@ int main(int argc, char* argv[])
 #endif
  problem.linear_solver_pt() = solver_pt;
  solver_pt->tolerance() = 10e-5;
+#if !defined(OOMPH_HAS_OLD_TRILINOS) && !defined(OOMPH_HAS_NEW_TRILINOS)
+ // The native oomph-lib GMRES solver supports the documented convergence
+ // history. The Trilinos wrappers do not provide that facility.
  solver_pt->enable_doc_convergence_history();
+#endif
 
  // Pointer to general purpose block preconditioner base class
  GeneralPurposeBlockPreconditioner<CRDoubleMatrix>* prec_pt = 0;
@@ -751,6 +755,17 @@ int main(int argc, char* argv[])
 
  // Doc solution
  problem.doc_solution(doc_info);
+
+#ifdef OOMPH_HAS_NEW_TRILINOS
+ // The problem does not own a user-supplied linear solver. Destroy the
+ // Belos solver and its preconditioner before Tpetra and Kokkos shut down.
+ Preconditioner* preconditioner_pt = solver_pt->preconditioner_pt();
+ solver_pt->preconditioner_pt() = 0;
+ delete preconditioner_pt;
+ problem.linear_solver_pt() = 0;
+ delete solver_pt;
+ solver_pt = 0;
+#endif
  
 #ifdef OOMPH_HAS_MPI
  MPI_Helpers::finalize();

@@ -809,6 +809,21 @@ int main(int argc, char* argv[])
    
   }
 
+#ifdef OOMPH_HAS_NEW_TRILINOS
+  // The problem does not own a user-supplied linear solver. Destroy the
+  // Belos solver and its preconditioner before Tpetra and Kokkos shut down.
+  TrilinosBelosSolver* belos_solver_pt =
+   dynamic_cast<TrilinosBelosSolver*>(problem.linear_solver_pt());
+  if (belos_solver_pt != 0)
+   {
+    Preconditioner* preconditioner_pt=belos_solver_pt->preconditioner_pt();
+    belos_solver_pt->preconditioner_pt()=0;
+    delete preconditioner_pt;
+    problem.linear_solver_pt()=0;
+    delete belos_solver_pt;
+   }
+#endif
+
 #ifdef OOMPH_HAS_MPI
   // Finalise MPI
   MPI_Helpers::finalize();

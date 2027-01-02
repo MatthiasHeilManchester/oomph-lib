@@ -40,6 +40,9 @@
 #ifdef OOMPH_HAS_OLD_TRILINOS
 #include "trilinos_solver.h"
 #endif // #ifdef OOMPH_HAS_OLD_TRILINOS
+#ifdef OOMPH_HAS_NEW_TRILINOS
+#include "trilinos_belos_solver.h"
+#endif // #ifdef OOMPH_HAS_NEW_TRILINOS
 #include "iterative_linear_solver.h"
 
 // Use a preconditioner for the iterative solver
@@ -752,15 +755,27 @@ namespace oomph
       {
         // If oomph-lib has Trilinos installed then use the CG version
         // from Trilinos, otherwise use oomph-lib's own CG implementation
-#ifdef OOMPH_HAS_OLD_TRILINOS
+#if defined(OOMPH_HAS_OLD_TRILINOS) || defined(OOMPH_HAS_NEW_TRILINOS)
         // Check whether the problem is distributed?
         if (MPI_Helpers::mpi_has_been_initialised())
         {
+#ifdef OOMPH_HAS_OLD_TRILINOS
           // Create a Trilinos Solver
           Iterative_solver_projection_pt = new TrilinosAztecOOSolver;
           // Select CG as the linear solver
           dynamic_cast<TrilinosAztecOOSolver*>(Iterative_solver_projection_pt)
             ->solver_type() = TrilinosAztecOOSolver::CG;
+#else
+          // The projection matrix is a finite-element mass matrix. It is
+          // symmetric positive definite for a non-degenerate projection
+          // space, so CG with diagonal preconditioning is appropriate.
+          Iterative_solver_projection_pt = new TrilinosBelosSolver;
+          dynamic_cast<TrilinosBelosSolver*>(Iterative_solver_projection_pt)
+            ->solver_type() = TrilinosBelosSolver::CG;
+          // Match the inherited AztecOO tolerance.
+          dynamic_cast<TrilinosBelosSolver*>(Iterative_solver_projection_pt)
+            ->tolerance() = 1.0e-9;
+#endif
         }
         else
         {

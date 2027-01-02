@@ -1220,6 +1220,18 @@ int main(int argc, char **argv)
   }
 
  // clean up
+#ifdef OOMPH_HAS_NEW_TRILINOS
+ TrilinosBelosSolver* belos_solver_pt =
+  dynamic_cast<TrilinosBelosSolver*>(problem_pt->linear_solver_pt());
+ if (belos_solver_pt != 0)
+  {
+   Preconditioner* preconditioner_pt = belos_solver_pt->preconditioner_pt();
+   belos_solver_pt->preconditioner_pt() = 0;
+   delete preconditioner_pt;
+   problem_pt->linear_solver_pt() = 0;
+   delete belos_solver_pt;
+  }
+#endif
  delete problem_pt;
 
  // Shut down
