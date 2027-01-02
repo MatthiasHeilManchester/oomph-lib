@@ -397,13 +397,22 @@ TiltedCavityProblem<ELEMENT>::TiltedCavityProblem()
              << assign_eqn_numbers() << std::endl;
 
 
-  // We choose either trilinos or oomph-lib's GMRES as our linear solver
+  // We choose either Trilinos or oomph-lib's GMRES as our linear solver.
+  // Trilinos 16 uses AztecOO and Trilinos 17 uses Belos. The native solver
+  // remains the fallback when neither Trilinos version is available.
   if(GV::Use_trilinos)
   {
 #ifdef OOMPH_HAS_OLD_TRILINOS
     // Create the trilinos solver.
     TrilinosAztecOOSolver* trilinos_solver_pt = new TrilinosAztecOOSolver;
     trilinos_solver_pt->solver_type() = TrilinosAztecOOSolver::GMRES;
+
+    // Store the solver pointer.
+    Solver_pt = trilinos_solver_pt;
+#elif defined(OOMPH_HAS_NEW_TRILINOS)
+    // Create the Trilinos 17 Belos solver.
+    TrilinosBelosSolver* trilinos_solver_pt = new TrilinosBelosSolver;
+    trilinos_solver_pt->solver_type() = TrilinosBelosSolver::GMRES;
 
     // Store the solver pointer.
     Solver_pt = trilinos_solver_pt;
@@ -672,7 +681,7 @@ int main(int argc, char **argv)
   // Set the flag for trilinos solver
   if(CommandLineArgs::command_line_flag_has_been_set("--use_trilinos"))
   {
-#ifdef OOMPH_HAS_OLD_TRILINOS
+#if defined(OOMPH_HAS_OLD_TRILINOS) || defined(OOMPH_HAS_NEW_TRILINOS)
     GV::Use_trilinos = true;
 #else
     std::ostringstream warning_stream;

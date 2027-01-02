@@ -2359,6 +2359,8 @@ namespace oomph
         use_ml = true;
       }
       TrilinosEpetraHelpers::multiply(*this, matrix_in, result, use_ml);
+#elif defined(OOMPH_HAS_NEW_TRILINOS)
+      TpetraHelper::multiply_tpetra_matrices(*this, matrix_in, result);
 #else
       std::ostringstream error_message;
       error_message << "Serial_matrix_matrix_multiply_method = "

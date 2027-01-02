@@ -1588,13 +1588,19 @@ void PseudoElasticCollapsibleChannelProblem<FLUID_ELEMENT,SOLID_ELEMENT>::
 set_pseudo_elastic_fsi_solver()
 {
 
-//setup the solver
+// Set up the solver. Trilinos 16 uses AztecOO and Trilinos 17 uses Belos;
+// otherwise retain the existing oomph-lib GMRES fallback.
 #ifdef OOMPH_HAS_OLD_TRILINOS
   
   TrilinosAztecOOSolver* solver_pt = new
    TrilinosAztecOOSolver;
   solver_pt->solver_type() = TrilinosAztecOOSolver::GMRES;
   
+#elif defined(OOMPH_HAS_NEW_TRILINOS)
+
+  TrilinosBelosSolver* solver_pt = new TrilinosBelosSolver;
+  solver_pt->solver_type() = TrilinosBelosSolver::GMRES;
+
 #else
   
   GMRES<CRDoubleMatrix>* solver_pt = new GMRES<CRDoubleMatrix>;

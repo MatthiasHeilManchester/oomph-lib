@@ -487,7 +487,8 @@ FSIChannelWithLeafletProblem<ELEMENT>::FSIChannelWithLeafletProblem(
  if (CommandLineArgs::Argc==1)
   {
 
-   // Build iterative linear solver
+   // Build iterative linear solver. Trilinos 16 uses AztecOO and Trilinos 17
+   // uses Belos; otherwise retain the existing oomph-lib GMRES fallback.
    //------------------------------
 #ifdef OOMPH_HAS_OLD_TRILINOS
    
@@ -495,6 +496,14 @@ FSIChannelWithLeafletProblem<ELEMENT>::FSIChannelWithLeafletProblem(
     TrilinosAztecOOSolver;
    iterative_linear_solver_pt->solver_type() = TrilinosAztecOOSolver::GMRES;
    
+#elif defined(OOMPH_HAS_NEW_TRILINOS)
+
+   TrilinosBelosSolver* iterative_linear_solver_pt = new
+    TrilinosBelosSolver;
+   iterative_linear_solver_pt->solver_type() = TrilinosBelosSolver::GMRES;
+   // Match the default tolerance of TrilinosAztecOOSolver.
+   iterative_linear_solver_pt->tolerance() = 1.0e-9;
+
 #else
    
    GMRES<CRDoubleMatrix>* iterative_linear_solver_pt =

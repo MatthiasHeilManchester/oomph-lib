@@ -537,10 +537,22 @@ FpTestProblem::FpTestProblem(const unsigned& n_el,
 
 #ifdef OOMPH_HAS_OLD_TRILINOS
 
- // Build iterative linear solver
+ // Build iterative linear solver. Trilinos 16 uses AztecOO and Trilinos 17
+ // uses Belos; otherwise retain the existing oomph-lib GMRES fallback.
  oomph_info << "Using Trilinos GMRES\n"; 
  TrilinosAztecOOSolver* iterative_linear_solver_pt = 
   new TrilinosAztecOOSolver;
+
+ Solver_pt=iterative_linear_solver_pt;
+
+#elif defined(OOMPH_HAS_NEW_TRILINOS)
+
+ oomph_info << "Using Trilinos 17 Belos GMRES\n";
+ TrilinosBelosSolver* iterative_linear_solver_pt =
+  new TrilinosBelosSolver;
+ iterative_linear_solver_pt->solver_type() = TrilinosBelosSolver::GMRES;
+ // Match the default tolerance of TrilinosAztecOOSolver.
+ iterative_linear_solver_pt->tolerance() = 1.0e-9;
 
  Solver_pt=iterative_linear_solver_pt;
 

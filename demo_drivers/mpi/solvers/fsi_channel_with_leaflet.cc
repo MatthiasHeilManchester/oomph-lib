@@ -921,10 +921,16 @@ int main(int argc, char* argv[])
   problem(lleft,lright,hleaflet,
           htot,nleft,nright,ny1,ny2,x_0); 
 
- // Create the solver. 
+ // Create the solver. Trilinos 16 uses AztecOO, while Trilinos 17 uses
+ // Belos. Without Trilinos, retain the existing oomph-lib GMRES fallback.
 #ifdef OOMPH_HAS_OLD_TRILINOS
  TrilinosAztecOOSolver* solver_pt = new TrilinosAztecOOSolver;
  solver_pt->solver_type() = TrilinosAztecOOSolver::GMRES;
+#elif defined(OOMPH_HAS_NEW_TRILINOS)
+ TrilinosBelosSolver* solver_pt = new TrilinosBelosSolver;
+ solver_pt->solver_type() = TrilinosBelosSolver::GMRES;
+ // Match the default tolerance of TrilinosAztecOOSolver.
+ solver_pt->tolerance() = 1.0e-9;
 #else
  GMRES<CRDoubleMatrix>* solver_pt = new GMRES<CRDoubleMatrix>;
 #endif

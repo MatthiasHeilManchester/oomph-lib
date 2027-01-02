@@ -39,6 +39,7 @@
 #endif
 #include "Teuchos_DefaultSerialComm.hpp"
 #include "Tpetra_Core.hpp"
+#include "TpetraExt_MatrixMatrix.hpp"
 
 #include "matrices.h"
 #include "oomph_definitions.h"
@@ -1075,6 +1076,111 @@ namespace oomph
       Teuchos::RCP<TpetraMatrix> tpetra_matrix_pt =
         create_tpetra_matrix(matrix_pt, domain_distribution_pt);
       apply_tpetra_matrix(tpetra_matrix_pt.getRawPtr(), x, y, transpose);
+    }
+
+
+    //=======================================================================
+    /// Multiply two oomph-lib CRDoubleMatrix objects using Tpetra.
+    //=======================================================================
+    void multiply_tpetra_matrices(const CRDoubleMatrix& matrix_1,
+                                  const CRDoubleMatrix& matrix_2,
+                                  CRDoubleMatrix& matrix_result)
+    {
+#ifdef PARANOID
+      if (!matrix_1.built() || !matrix_2.built())
+      {
+        throw OomphLibError(
+          "Both input matrices must be built before Tpetra multiplication.",
+          OOMPH_CURRENT_FUNCTION,
+          OOMPH_EXCEPTION_LOCATION);
+      }
+
+      if (matrix_1.ncol() != matrix_2.nrow())
+      {
+        std::ostringstream error_message;
+        error_message
+          << "Matrix dimensions incompatible for Tpetra matrix multiplication: "
+          << matrix_1.ncol() << " columns in the first matrix and "
+          << matrix_2.nrow() << " rows in the second matrix.";
+        throw OomphLibError(
+          error_message.str(), OOMPH_CURRENT_FUNCTION, OOMPH_EXCEPTION_LOCATION);
+      }
+
+      OomphCommunicator temporary_communicator(
+        matrix_1.distribution_pt()->communicator_pt());
+      if (temporary_communicator !=
+          *matrix_2.distribution_pt()->communicator_pt())
+      {
+        throw OomphLibError(
+          "The input matrices must use the same communicator.",
+          OOMPH_CURRENT_FUNCTION,
+          OOMPH_EXCEPTION_LOCATION);
+      }
+
+      if (matrix_result.distribution_pt()->built() &&
+          *matrix_result.distribution_pt() != *matrix_1.distribution_pt())
+      {
+        throw OomphLibError(
+          "The result matrix must use the row distribution of the first "
+          "input matrix.",
+          OOMPH_CURRENT_FUNCTION,
+          OOMPH_EXCEPTION_LOCATION);
+      }
+#endif
+
+      LinearAlgebraDistribution matrix_2_column_distribution(
+        matrix_2.distribution_pt()->communicator_pt(), matrix_2.ncol(), true);
+
+      Teuchos::RCP<TpetraMatrix> tpetra_matrix_1_pt =
+        create_tpetra_matrix(&matrix_1, matrix_2.distribution_pt());
+      Teuchos::RCP<TpetraMatrix> tpetra_matrix_2_pt =
+        create_tpetra_matrix(&matrix_2, &matrix_2_column_distribution);
+
+      TpetraMatrix tpetra_result(
+        tpetra_matrix_1_pt->getRowMap(), static_cast<size_t>(0));
+      Tpetra::MatrixMatrix::Multiply(*tpetra_matrix_1_pt,
+                                     false,
+                                     *tpetra_matrix_2_pt,
+                                     false,
+                                     tpetra_result);
+
+      const unsigned nrow_local = matrix_1.nrow_local();
+      const unsigned nnz_local =
+        static_cast<unsigned>(tpetra_result.getLocalNumEntries());
+      double* value = new double[nnz_local];
+      int* column_index = new int[nnz_local];
+      int* row_start = new int[nrow_local + 1];
+
+      unsigned entry = 0;
+      for (unsigned local_row = 0; local_row < nrow_local; local_row++)
+      {
+        row_start[local_row] = entry;
+
+        const TpetraGlobalOrdinal global_row =
+          static_cast<TpetraGlobalOrdinal>(matrix_1.first_row() + local_row);
+        const size_t row_nnz =
+          tpetra_result.getNumEntriesInGlobalRow(global_row);
+        TpetraMatrix::nonconst_global_inds_host_view_type columns(
+          "Tpetra global columns", row_nnz);
+        TpetraMatrix::nonconst_values_host_view_type values(
+          "Tpetra row values", row_nnz);
+        size_t copied_nnz = 0;
+        tpetra_result.getGlobalRowCopy(
+          global_row, columns, values, copied_nnz);
+
+        for (size_t local_entry = 0; local_entry < copied_nnz;
+             local_entry++)
+        {
+          column_index[entry] = static_cast<int>(columns[local_entry]);
+          value[entry] = static_cast<double>(values[local_entry]);
+          entry++;
+        }
+      }
+      row_start[nrow_local] = entry;
+
+      matrix_result.build(matrix_1.distribution_pt());
+      matrix_result.build_without_copy(
+        matrix_2.ncol(), entry, value, column_index, row_start);
     }
 
 

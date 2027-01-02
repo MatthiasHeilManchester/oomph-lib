@@ -109,6 +109,12 @@ namespace oomph
       const LinearAlgebraDistribution* domain_distribution_pt,
       const bool& transpose);
 
+    /// Multiply two oomph-lib CRDoubleMatrix objects using Tpetra.
+    /// The result has the row distribution of matrix_1.
+    void multiply_tpetra_matrices(const CRDoubleMatrix& matrix_1,
+                                   const CRDoubleMatrix& matrix_2,
+                                   CRDoubleMatrix& matrix_result);
+
     /// Construct and check a Tpetra map for the Stage 1 prerequisite tests.
     void check_map_construction(
       const LinearAlgebraDistribution* distribution_pt);
